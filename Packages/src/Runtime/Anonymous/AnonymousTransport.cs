@@ -138,7 +138,7 @@ namespace oojjrs.oplat.anonymous
         internal sealed class MessageQueue
         {
             private readonly CancellationToken LifetimeCancellationToken;
-            private readonly Queue<Message> ReceivedMessages = new();
+            private readonly LinkedList<Message> ReceivedMessages = new();
             private readonly Queue<Message> SendingMessages = new();
             private readonly Stream Stream;
 
@@ -164,7 +164,7 @@ namespace oojjrs.oplat.anonymous
                         if (data == null)
                             return;
 
-                        ReceivedMessages.Enqueue(Message.Deserialize(data));
+                        ReceivedMessages.AddLast(Message.Deserialize(data));
                     }
                 }
                 catch (OperationCanceledException) when (LifetimeCancellationToken.IsCancellationRequested)
@@ -225,14 +225,14 @@ namespace oojjrs.oplat.anonymous
 
             internal bool TryReceive(Func<Message, bool> predicate, out Message message)
             {
-                var count = ReceivedMessages.Count;
-                while (count-- > 0)
+                for (var node = ReceivedMessages.First; node != null; node = node.Next)
                 {
-                    message = ReceivedMessages.Dequeue();
-                    if (predicate(message))
+                    if (predicate(node.Value))
+                    {
+                        message = node.Value;
+                        ReceivedMessages.Remove(node);
                         return true;
-
-                    ReceivedMessages.Enqueue(message);
+                    }
                 }
 
                 message = null;

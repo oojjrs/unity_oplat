@@ -601,12 +601,10 @@ namespace oojjrs.oplat.anonymous
 
         private async Task RemoveSessionAsync(AnonymousServerSession session)
         {
-            if (session == null)
+            if ((session == null) || (Sessions.TryGetValue(session.Account, out var currentSession) == false) || (currentSession != session))
                 return;
 
-            if (Sessions.TryGetValue(session.Account, out var currentSession) && ReferenceEquals(currentSession, session))
-                Sessions.Remove(session.Account);
-
+            Sessions.Remove(session.Account);
             ChatState.Remove(session.Account);
 
             var roomIndex = RoomState.Rooms.FindIndex(secret => (secret.Room.Players ?? Array.Empty<AnonymousServerRoom.PlayerData>()).Any(player => player.Id == session.Account));
@@ -626,7 +624,7 @@ namespace oojjrs.oplat.anonymous
             }
 
             room.Room.Players = room.Room.Players.Where(player => player.Id != session.Account).ToArray();
-            await AnonymousServerRoom.NotifyUpdatedAsync(room.Room, Sessions, session.Account);
+            await AnonymousServerRoom.NotifyUpdatedAsync(room.Room, Sessions, session.Account, true);
         }
 
         private async Task RunConnectionAsync(TcpClient client)

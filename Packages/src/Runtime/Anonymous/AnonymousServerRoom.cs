@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace oojjrs.oplat.anonymous
@@ -159,16 +161,47 @@ namespace oojjrs.oplat.anonymous
             }
         }
 
-        internal static async Task NotifyUpdatedAsync(RoomData room, IReadOnlyDictionary<string, AnonymousServerSession> sessions, string excludedPlayerId)
+        internal static Task NotifyUpdatedAsync(RoomData room, IReadOnlyDictionary<string, AnonymousServerSession> sessions, string excludedPlayerId)
         {
-            foreach (var player in room.Players ?? Array.Empty<PlayerData>())
+            return NotifyUpdatedAsync(room, sessions, excludedPlayerId, false);
+        }
+
+        public static async Task NotifyUpdatedAsync(RoomData room, IReadOnlyDictionary<string, AnonymousServerSession> sessions, string excludedPlayerId, bool isDisconnected)
+        {
+            if ((room.HostId != excludedPlayerId) && sessions.TryGetValue(room.HostId, out var host))
             {
-                if ((player.Id == excludedPlayerId) || (sessions.TryGetValue(player.Id, out var playerSession) == false))
+                var content = MyNetSerializer.Serialize(room.GetMemberResponseArgument(room.HostId));
+                if (isDisconnected)
+                    content = content.Concat(Encoding.UTF8.GetBytes(excludedPlayerId)).ToArray();
+
+                host.Messages.Send(AnonymousTransport.Message.CreateRoomUpdated(content));
+            }
+
+            var players = room.Players;
+            foreach (var player in players ?? Array.Empty<PlayerData>())
+            {
+                if ((player.Id == room.HostId) || (player.Id == excludedPlayerId) || (sessions.TryGetValue(player.Id, out var playerSession) == false))
                     continue;
 
                 var memberResponse = await AnonymousServerResponse.CreateAsync(AnonymousServerResponse.ResultCodeEnum.Success, room.GetMemberResponseArgument(player.Id));
+                if (room.Players != players)
+                    return;
+
                 playerSession.Messages.Send(AnonymousTransport.Message.CreateRoomUpdated(memberResponse.Content));
             }
+        }
+
+        public static Task<(RoomData Room, string DisconnectedPlayerId)> ReadUpdateAsync(byte[] content)
+        {
+            return Task.Run(() =>
+            {
+                using (var stream = new MemoryStream(content))
+                {
+                    var room = (RoomData)MyNetDeserializer.Deserialize(stream);
+                    var offset = (int)stream.Position;
+                    return (room, Encoding.UTF8.GetString(content, offset, content.Length - offset));
+                }
+            });
         }
     }
 }

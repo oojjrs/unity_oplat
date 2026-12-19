@@ -2,7 +2,8 @@
 
 ## 현재 요약과 진행 상태
 
-- 마지막 대조: 2026-11-13T19:17:02+09:00. 현재 패키지 버전은 1.13.9다. 근거: R-20261113-switch-preparation-version.
+- 멤버 단절(R-20261219-member-disconnect). 2026-12-19T13:24:51+09:00 확인. 1~4단계를 1.13.10 fb1e925에 통합했다(R-20261219-anonymous-amend). Anonymous에서는 멤버 강제 종료 후 방 유지, 호스트 단독 통지 1회와 동일 ID 재입장을 확인했다(R-20261219-anonymous-test). Steam 실계정 단절·재접속은 실행 미검증이다.
+- 현재 패키지 버전은 1.13.10이다. 근거: R-20261219-disconnect-version.
 - 입장 실패: 공통 FailureEnum의 IncorrectPassword=8, RoomFull=9, RoomLocked=10을 Anonymous·Steam·UGS 콜백에 전달한다. 기존 enum 0~7과 외부 콜백 시그니처는 유지한다. 근거: R-20261112-join-failure-complete.
 - UGS: Lobby 직접 입장 후 Multiplayer 세션 연결, 재입장·RoomId 우선·취소·Busy 시점·예외 메시지 동작은 사용자가 전체 검토 후 유지하기로 했다. 친구 초대·퇴장·방 갱신·플레이어 갱신은 session.Id로 조회한다. 근거: R-20261112-ugs-session-id-lookup, R-20261113-reviewed-content.
 - 초대: Oplat InviteAsync를 거친 Steam·Anonymous 초대는 호스트/서버가 계정을 확인하여 비밀번호 검사만 생략한다. 시간 만료 없이 입장 성공 시 1회 소모하고 방 종료 시 정리한다. 잠금·정원·일반 입장 비밀번호 검사는 유지하며, Steam UI 직접 발송과 UGS는 적용 대상이 아니다. 근거: R-20261113-invitation-lifetime, R-20261113-invitation-admission-complete.
@@ -14,6 +15,7 @@
 
 ## 결정 색인과 출처
 
+- 멤버 단절 원인·공통 통지 제안·검토 순서 → R-20261219-member-disconnect → R-20261219-disconnect-callback → R-20261219-disconnect-version → R-20261219-steam-member-removal → R-20261219-disconnect-amend → R-20261219-steam-disconnect → R-20261219-steam-amend → R-20261219-anonymous-disconnect → R-20261219-anonymous-amend → R-20261219-anonymous-test.
 - 실패 분류의 변경 이유: R-20260915-error-report → R-20261112-join-failure → R-20261112-join-failure-implementation → R-20261112-join-failure-complete.
 - UGS 조회 키 수정: R-20261112-ugs-session-id-lookup. 부수 변경 축소 권고와 사용자 유지 결정: R-20261113-scope-review → R-20261113-reviewed-content.
 - 초대 범위·수명·프로토콜: R-20261113-invitation-admission-request → R-20261113-invitation-lifetime → R-20261113-invitation-protocol → R-20261113-invitation-admission-complete. 버전 결정: R-20261113-invitation-version-commit.
@@ -138,3 +140,68 @@
 
 - 기록 시각: 2026-11-13T19:17:02+09:00. 기록자·버전 판단 주체 Codex /root, OOJJRS-PC. 출처: 현재 채팅 01a1d456-5b4b-7df2-ae0c-7817cb3290c4의 사용자 “올려”와 R-20261113-switch-preparation-complete. 개별 원 발언 시각과 항목 ID는 미제공이다.
 - 버전 결정: 기존 Runtime 파일에 입장 전 조회 API와 준비 취소를 추가했으므로 UnityO 패키지 규칙의 patch를 적용해 1.13.8에서 1.13.9로 올린다. Steam protocol 6은 5와 호환되지 않는다.
+
+## R-20261219-member-disconnect
+
+- 기록·대조 2026-12-19T10:45:56+09:00. 기록자와 진단·계획 제안자 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28bf5-a2c9-7fc2-bbfb-7d8dcb6dcccd 시작 Unix 1797644460. [원 채팅](codex://threads/01a1ee1e-4ad4-7710-a3c6-40a9212b6722)에서 전달된 사용자 결정이며 개별 발언 시각·항목 ID는 미제공이다.
+- 사용자 범위는 UnityOplat 로컬의 Steam·Anonymous다. 호스트 이탈 시 방 종료 유지, 비호스트 단절 시 해당 접속만 정리하고 호스트가 방과 멤버를 식별해야 한다. 게임 규칙·관전 데이터·개별 응답 송신·Mines 작업은 제외한다. 매 단계 검토 후 다음 지시를 기다린다. 코드 변경은 HEAD 기준 해당 단계 전체 diff에 단락별 선행 설명을 붙인다. 문서·프리팹은 요약만 한다. 사이드 패널을 열지 않으며 커밋·푸시·릴리스·직접 플레이는 별도 지시가 필요하다.
+- 소스 관찰(b1be5d2). SteamNet.cs:2717에서 채널을 먼저 닫고 호스트의 승인 멤버 실패도 FailSession(:2071) → CloseHostedRoom(:2149)으로 보낸다. OnLobbyChatUpdate(:2518)는 별도로 멤버를 제거한다. RemovePendingPlayer는 수신자가 없어진 대기 항목을 즉시 빼지 않아 만원인 큐에서 BroadcastRoster가 방을 닫을 수 있다. 다른 동기화 오류와 호스트 이탈은 구분한다.
+- AnonymousServer.cs:602는 비호스트 제거 후 방 정보만 보낸다. 현재 세션 비교는 사전 삭제에만 적용되며 중복 인증은 거부된다. AnonymousNet.cs:813은 비동기 역직렬화 뒤 현재 방 대조 없이 갱신한다. 재접속 오작동을 실행으로 재현한 것은 아니다.
+- Codex 제안(미승인). 호스트의 RoomResult.OnMemberDisconnected(room, playerId)에 제거 후 방과 끊긴 멤버 ID를 한 번 전달한다. 기본 구현만 OnOk(room)에 위임한다. 일반 퇴장·강퇴는 기존 통지를 유지한다. [Steam 세션 실패](https://partner.steamgames.com/doc/api/ISteamNetworkingMessages?l=english#SteamNetworkingMessagesSessionFailed_t)는 비동기이므로 채널을 닫기 전에 현재 접속을 확인하고 [로비 변경](https://partner.steamgames.com/doc/api/ISteamMatchmaking?l=english#LobbyChatUpdate_t)과 순서가 바뀌어도 새 접속을 보호해야 한다.
+
+### 구현 검토 순서
+
+1. [x] 공통 MyNetRoomServiceInterface.UpdateResultInterface에 기존 수신자와 호환되는 단절 통지를 추가한다.
+2. [x] Steam 로비 퇴장과 단절에서 승인 멤버 정리·대기 전송 제거·명단 갱신을 한 번만 수행하도록 묶는다.
+3. [x] Steam P2P 실패와 로비 단절을 현재 접속에 한해 같은 정리와 통지로 연결한다. 재입장·중복·역순·호스트 이탈 경로를 대조한다.
+4. [x] Anonymous에서 현재 세션의 단절만 호스트 방 갱신에 담고 늦은 갱신과 재접속 순서를 구분해 공통 통지로 전달한다.
+
+## R-20261219-disconnect-callback
+
+- 기록 2026-12-19T10:48:51+09:00. 기록·구현 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28bfb-d1a8-73a2-9bcc-5e52096a4d75 시작 Unix 1797644865, 사용자 항목 01a28bfb-e750-7a72-9f18-3ab52c31c660, 발언 시각 미확인. 사용자가 R-20261219-member-disconnect의 1단계 진행을 승인했다.
+- 공통 OnMemberDisconnected(room, playerId)는 변경 후 방과 단절된 멤버 ID를 받는다. 기본 구현은 기존 OnOk(room)을 한 번 호출한다. 이후 양쪽 플랫폼에서 단절 시 두 메서드를 함께 호출하지 않는다.
+
+## R-20261219-disconnect-version
+
+- 기록 2026-12-19T10:54:22+09:00. 기록·버전 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28c00-cd16-79e2-bc9d-eb77060edd2b 시작 Unix 1797645192, 사용자 항목 01a28c00-d8ed-75a3-aea4-5ecce915d17f, 발언 시각 미확인. 사용자는 1단계 커밋과 2단계 진행을 지시했다.
+- R-20261219-disconnect-callback은 기존 파일의 공개 인터페이스에 통지 메서드를 추가한 변경이므로 패치 버전 1.13.10을 적용한다. 플랫폼별 호출 구현은 후속 검토 범위다.
+
+## R-20261219-steam-member-removal
+
+- 기록 2026-12-19T10:57:06+09:00. 기록·구현 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28c00-cd16-79e2-bc9d-eb77060edd2b, 사용자 항목 01a28c00-d8ed-75a3-aea4-5ecce915d17f. 지시 주체·시각 정보는 R-20261219-disconnect-version과 같다.
+- 1단계 커밋 96adb7e 확인. 2단계는 Steam 호스트가 승인한 비호스트의 P2P 실패와 로비 이탈을 RemoveRoomMember로 모았다. 명단에서 실제로 빠진 경우만 방 갱신을 보낸다. 수신자가 사라진 전송 항목은 즉시 빼며 다른 수신자의 순서와 실제 큐 포화 시 오류 처리는 유지한다.
+- 아직 실패 콜백에서 채널을 닫기 전 새 접속을 구별하지 않는다. 3단계에서 이 경로와 늦은 로비 이탈을 함께 보호하고 확정된 단절만 OnMemberDisconnected로 보낸다. 명시적 퇴장·강퇴와 호스트 이탈 동작을 구분한다. 4단계 Anonymous는 미착수다.
+
+## R-20261219-disconnect-amend
+
+- 기록 2026-12-19T10:59:08+09:00. 기록·버전 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28c05-b9eb-7761-b660-1e7ed06003c2 시작 Unix 1797645515, 사용자 항목 01a28c05-c595-7de3-994c-ef694e98a910, 발언 시각 미확인.
+- 사용자 지시로 한 작업의 검토 단위인 2단계를 1단계 커밋에 합친다. 두 변경 모두 기존 파일의 패치 범위라 1.13.10을 유지한다. 다음 단계는 별도 진행 지시를 기다린다.
+
+## R-20261219-steam-disconnect
+
+- 기록 2026-12-19T11:01:09+09:00. 기록·구현 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28c07-91f5-7232-affb-e7494e8b94b8 시작 Unix 1797645636, 사용자 항목 01a28c07-a107-7603-8541-13f1d0405185, 발언 시각 미확인. 사용자가 1·2단계 통합 커밋 f9b3adf 이후 3단계 진행을 지시했다.
+- 2026-12-19T11:04:07+09:00 소스 대조. 호스트에서 승인 명단 제거에 성공한 경우에만 변경 후 방을 전달한다. P2P 실패·로비 단절은 OnMemberDisconnected, 일반 퇴장·강퇴·차단은 OnOk를 사용한다. 호스트 이탈은 기존 종료 경로를 사용한다. Steam 공개 명단 쓰기가 실패해도 멤버 동기화와 통지를 시도한다.
+- Codex 판단. [비동기 세션 실패](https://partner.steamgames.com/doc/api/ISteamNetworkingMessages?l=english#GetSessionConnectionInfo)는 채널 정리 전 현재 상태가 ClosedByPeer 또는 ProblemDetectedLocally일 때만 처리한다. None만으로는 실패한 접속을 특정할 수 없어 보류하며 [로비 이탈](https://partner.steamgames.com/doc/api/ISteamMatchmaking?l=english#LobbyChatUpdate_t)도 현재 명단에 남아 있는 ID에는 적용하지 않는다. 두 통지 순서·중복과 호스트 이탈을 코드에서 대조했고 실제 Steam 재접속 시점은 실행 확인하지 않았다.
+
+## R-20261219-steam-amend
+
+- 기록 2026-12-19T11:05:36+09:00. 기록·버전 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28c0b-a9a6-7341-b478-a458a5df8045 시작 Unix 1797645904, 사용자 항목 01a28c0b-b591-7411-b867-7fa938c3ee09, 발언 시각 미확인.
+- 사용자가 3단계를 f9b3adf에 합치고 4단계를 진행하도록 지시했다. 기존 SteamNet.cs 변경을 같은 패치에 포함해 1.13.10을 유지한다.
+
+## R-20261219-anonymous-disconnect
+
+- 기록 2026-12-19T11:08:24+09:00. 기록·구현 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28c0b-a9a6-7341-b478-a458a5df8045, 사용자 항목 01a28c0b-b591-7411-b867-7fa938c3ee09. 진행 지시와 시각 구분은 R-20261219-steam-amend와 같다.
+- RoomData는 방 목록과 여러 요청에서 함께 쓰이며 MyNetSerializer가 프로퍼티 이름 순으로 기록한다. 해당 형식을 바꾸지 않고 호스트에게 보내는 단절 시 RoomUpdated에만 기존 방 데이터 뒤로 계정 ID를 덧붙인다. 기존 수신 코드는 방 데이터까지만 읽는다.
+- 2026-12-19T11:09:45+09:00 소스 대조. 등록된 세션과 다르면 방·채팅을 건드리지 않는다. 서버는 다른 수신자용 비동기 직렬화 전에 호스트 갱신을 큐에 넣어 단절과 재입장 순서를 유지한다. 다른 멤버용 직렬화 중 명단이 교체되면 이전 명단 전송을 중단한다.
+- 수신 큐에서 일치하는 노드만 빼서 다른 메시지 순서를 유지한다. 역직렬화 뒤 현재 방을 대조하고 호스트에게만 OnMemberDisconnected를 한 번 호출한다. 입장·일반 퇴장·강퇴는 방 갱신, 호스트 이탈은 기존 방 종료 경로다. 구버전 로컬 서버는 단절 ID를 보내지 않는다. 런타임 재접속은 미검증이다.
+
+## R-20261219-anonymous-amend
+
+- 기록 2026-12-19T13:08:49+09:00. 기록·버전 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28c7b-e5ce-7ec0-831b-0ddaf5f756f5 시작 Unix 1797653259, 사용자 항목 01a28c7b-f181-7582-abc1-b26f58ac9869, 발언 시각 미확인.
+- 사용자 지시로 4단계 Anonymous 변경을 1~3단계 커밋 3e924a6에 합친다. 기존 파일에서 단절 처리와 통지 동작을 변경한 한 작업이므로 1.13.10을 유지한다.
+
+## R-20261219-anonymous-test
+
+- 기록 2026-12-19T13:24:51+09:00. 검증 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28c84-10e6-7d10-aed0-12b1f51e499d 시작 Unix 1797653795, 사용자 항목 01a28c84-3b95-7003-a08d-c092e7fca154, 발언 시각 미확인.
+- 사용자가 Oplat에 테스트 코드를 넣지 않고 임시 Unity 프로젝트에서 검증하도록 지시했다. fb1e925의 Packages/src를 참조한 Unity 6000.6.0f1 Windows 플레이어 3개로 Anonymous 통신을 확인했다. 임시 결과는 $Trash/disconnect-fb1e925-20261219-1318/20261219-132349-454/result.txt에 있다.
+- 2026-12-19T13:24:07+09:00 실행 완료. B 프로세스 강제 종료 후 H만 OnMemberDisconnected로 B를 한 번 받고 A는 명단 갱신을 받았다. 같은 방에서 H와 A가 송수신했고, 같은 ID로 B가 복귀한 뒤 A와 B 모두 H와 송수신했다. 일반 퇴장과 강퇴 때 단절 통지가 추가되지 않았다. H의 정상 퇴장 시 A와 B가 NotFoundRoom을 받았다. Steam 실계정과 지연 통지 강제 주입은 검증하지 않았다.

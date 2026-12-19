@@ -810,13 +810,19 @@ namespace oojjrs.oplat.anonymous
                             continue;
                         }
 
-                        var roomData = await AnonymousServer.DeserializeAsync<AnonymousServerRoom.RoomData>(updatedContent);
+                        var (roomData, disconnectedPlayerId) = await AnonymousServerRoom.ReadUpdateAsync(updatedContent);
                         if (roomData == null)
                             throw new FormatException("Invalid anonymous room update notification.");
 
+                        if (roomData.Id != _currentRoomId)
+                            continue;
+
                         var updatedRoom = roomData.ToNetRoom();
                         _hasRemoteMember = updatedRoom.PlayerCount > 1;
-                        RoomResult.OnOk(updatedRoom);
+                        if ((_roomRole == RoomRoleEnum.Host) && (disconnectedPlayerId.Length > 0))
+                            RoomResult.OnMemberDisconnected(updatedRoom, disconnectedPlayerId);
+                        else
+                            RoomResult.OnOk(updatedRoom);
                     }
 
                     var roomRole = _roomRole;

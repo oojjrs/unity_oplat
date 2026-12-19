@@ -86,6 +86,11 @@ namespace oojjrs.oplat
 
         public interface UpdateResultInterface : MyNetInterface.CatchInterface
         {
+            void OnMemberDisconnected(MyNetRoomInterface room, string playerId)
+            {
+                OnOk(room);
+            }
+
             void OnOk(MyNetRoomInterface room);
         }
 

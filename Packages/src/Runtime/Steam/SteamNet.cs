@@ -1703,7 +1703,7 @@ namespace oojjrs.oplat.steam
                 BroadcastRoster();
                 SendLobbyControl(MessageKind.PlayerKicked, targetId, Array.Empty<byte>());
                 SendMessage(targetId, MessageKind.PlayerKicked, EncodeUInt64(targetId));
-                NotifyRoomChanged();
+                NotifyRoomChanged(0);
                 return;
             }
 
@@ -2168,10 +2168,43 @@ namespace oojjrs.oplat.steam
 
         private void RemovePendingPlayer(ulong playerId)
         {
-            foreach (var pending in _pendingBroadcasts)
+            for (var remaining = _pendingBroadcasts.Count; remaining > 0; --remaining)
+            {
+                var pending = _pendingBroadcasts.Dequeue();
                 pending.PlayerIds.Remove(playerId);
+                if (pending.PlayerIds.Count > 0)
+                    _pendingBroadcasts.Enqueue(pending);
+            }
 
             _failedSendPlayerIds.Remove(playerId);
+        }
+
+        private void RemoveRoomMember(ulong playerId, bool isDisconnected)
+        {
+            _pendingAdmissions.Remove(playerId);
+            foreach (var invitation in _pendingInvitations.Where(value => value.Value.InviterId == playerId).ToArray())
+            {
+                _pendingInvitations.Remove(invitation.Key);
+                ResumePendingAdmission(invitation.Value.PlayerId);
+            }
+
+            if (AcceptedPlayerIds.Remove(playerId) == false)
+                return;
+
+            LogicalPlayers.Remove(playerId);
+            RemovePendingPlayer(playerId);
+            if (_state == StateEnum.Host)
+            {
+                try
+                {
+                    PublishRoster();
+                }
+                finally
+                {
+                    BroadcastRoster();
+                    NotifyRoomChanged(isDisconnected ? playerId : 0);
+                }
+            }
         }
 
         private void ResetSession(bool leaveLobby, StateEnum nextState)
@@ -2443,11 +2476,14 @@ namespace oojjrs.oplat.steam
             }
         }
 
-        private void NotifyRoomChanged()
+        private void NotifyRoomChanged(ulong disconnectedPlayerId)
         {
             try
             {
-                _roomResult.OnOk(BuildCurrentRoom());
+                if (disconnectedPlayerId == 0)
+                    _roomResult.OnOk(BuildCurrentRoom());
+                else
+                    _roomResult.OnMemberDisconnected(BuildCurrentRoom(), disconnectedPlayerId.ToString());
             }
             catch (Exception exception)
             {
@@ -2523,40 +2559,26 @@ namespace oojjrs.oplat.steam
                     return;
 
                 var changes = (EChatMemberStateChange)callback.m_rgfChatMemberStateChange;
-                var left = (changes & (EChatMemberStateChange.k_EChatMemberStateChangeLeft | EChatMemberStateChange.k_EChatMemberStateChangeDisconnected | EChatMemberStateChange.k_EChatMemberStateChangeKicked | EChatMemberStateChange.k_EChatMemberStateChangeBanned)) != 0;
-                if (left == false)
+                var left = (changes & (EChatMemberStateChange.k_EChatMemberStateChangeLeft | EChatMemberStateChange.k_EChatMemberStateChangeKicked | EChatMemberStateChange.k_EChatMemberStateChangeBanned)) != 0;
+                var disconnected = (changes & EChatMemberStateChange.k_EChatMemberStateChangeDisconnected) != 0;
+                if ((left == false) && (disconnected == false))
                     return;
 
                 var playerId = callback.m_ulSteamIDUserChanged;
-                _pendingAdmissions.Remove(playerId);
-                foreach (var invitation in _pendingInvitations.Where(value => value.Value.InviterId == playerId).ToArray())
-                {
-                    _pendingInvitations.Remove(invitation.Key);
-                    ResumePendingAdmission(invitation.Value.PlayerId);
-                }
+                if (IsRawLobbyMember(playerId))
+                    return;
 
-                BlockedPlayerIds.Remove(playerId);
-                var wasAccepted = AcceptedPlayerIds.Remove(playerId);
-                LogicalPlayers.Remove(playerId);
-                RemovePendingPlayer(playerId);
                 if (playerId == _localSteamId)
                 {
                     ExitCurrentRoom(false);
                     return;
                 }
 
+                BlockedPlayerIds.Remove(playerId);
                 if (_state == StateEnum.Host)
-                {
-                    if (wasAccepted)
-                    {
-                        PublishRoster();
-                        BroadcastRoster();
-                    }
-
                     ClosePeer(playerId);
-                    if (wasAccepted)
-                        NotifyRoomChanged();
-                }
+
+                RemoveRoomMember(playerId, disconnected && (left == false));
 
                 if ((_currentLobby.m_SteamID != 0) && (SteamMatchmaking.GetLobbyOwner(_currentLobby).m_SteamID != _originalHostId))
                     ExitCurrentRoom(true);
@@ -2717,6 +2739,10 @@ namespace oojjrs.oplat.steam
         private void OnMessageSessionFailed(SteamNetworkingMessagesSessionFailed_t callback)
         {
             var identity = callback.m_info.m_identityRemote;
+            var state = SteamNetworkingMessages.GetSessionConnectionInfo(ref identity, out _, out _);
+            if ((state != ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ClosedByPeer) && (state != ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally))
+                return;
+
             var playerId = identity.GetSteamID().m_SteamID;
             SteamNetworkingMessages.CloseChannelWithUser(ref identity, MessageChannel);
             CloseJoinInfoPeer(playerId);
@@ -2726,7 +2752,9 @@ namespace oojjrs.oplat.steam
             if ((_state == StateEnum.AwaitingAdmission) && (playerId == _originalHostId))
                 _admissionSource?.TrySetResult(MyNetInterface.CatchInterface.FailureEnum.Disconnected);
 
-            if (((_state == StateEnum.Member) && (playerId == _originalHostId)) || ((_state == StateEnum.Host) && AcceptedPlayerIds.Contains(playerId)))
+            if ((_state == StateEnum.Host) && (playerId != _localSteamId) && AcceptedPlayerIds.Contains(playerId))
+                RemoveRoomMember(playerId, true);
+            else if ((_state == StateEnum.Member) && (playerId == _originalHostId))
                 FailSession(new InvalidOperationException("The Steam peer session failed and delivery of accepted messages is uncertain."));
         }
 
@@ -3110,7 +3138,7 @@ namespace oojjrs.oplat.steam
                     throw new InvalidOperationException("Steam rejected the room admission response.");
 
                 BroadcastRoster();
-                NotifyRoomChanged();
+                NotifyRoomChanged(0);
                 _invitedPlayerIds.Remove(senderId);
                 _pendingAdmissions.Remove(senderId);
             }
