@@ -1,25 +1,32 @@
-﻿namespace oojjrs.oplat.anonymous
+﻿using System.Collections.Generic;
+
+namespace oojjrs.oplat.anonymous
 {
     internal class AnonymousNetMemberService : MyNetMemberServiceInterface
     {
         private readonly AnonymousNet Net;
         private readonly HashQueue<MyNetRequest> Requests = new();
-        private readonly HashQueue<MyNetResponse> Responses = new();
+        private readonly Queue<MyNetResponse> _responses = new();
 
         internal AnonymousNetMemberService(AnonymousNet net)
         {
             Net = net;
         }
 
+        public void ClearResponses()
+        {
+            _responses.Clear();
+        }
+
         internal void HandleResponses()
         {
-            if (Responses.Count > 0)
-            {
-                while (Responses.TryDequeue(out var response))
-                    Net.MemberResult.OnReceived(response);
+            if (_responses.Count == 0)
+                return;
 
-                Net.MemberResult.OnFinishThisHandling();
-            }
+            while (_responses.Count > 0)
+                Net.MemberResult.OnReceived(_responses.Dequeue());
+
+            Net.MemberResult.OnFinishThisHandling();
         }
 
         internal bool HasRequest()
@@ -29,7 +36,7 @@
 
         internal void Receive(MyNetResponse response)
         {
-            Responses.Enqueue(response);
+            _responses.Enqueue(response);
         }
 
         void MyNetMemberServiceInterface.Send(MyNetRequest request)

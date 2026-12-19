@@ -23,6 +23,7 @@ namespace oojjrs.oplat.anonymous
             {
                 var cancellationToken = cancellationSource.Token;
                 MyNetRoomInterface room;
+                AnonymousServerRoom.RoomData roomData;
                 try
                 {
                     await Net.SendAsync(AnonymousNet.OperationEnum.CreateRoom, new AnonymousServerCreateRoom.RequestArgument()
@@ -38,7 +39,8 @@ namespace oojjrs.oplat.anonymous
                     }, cancellationToken);
                     var response = await Net.ReceiveAsync(AnonymousNet.OperationEnum.CreateRoom, cancellationToken);
                     response.EnsureSuccess();
-                    room = (await response.GetContentAsync<AnonymousServerRoom.RoomData>()).ToNetRoom();
+                    roomData = await response.GetContentAsync<AnonymousServerRoom.RoomData>();
+                    room = roomData.ToNetRoom();
                 }
                 catch (Exception exception)
                 {
@@ -48,7 +50,7 @@ namespace oojjrs.oplat.anonymous
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                Net.SetCurrentRoom(room);
+                Net.SetCurrentRoom(roomData);
                 result.OnOk(room);
             }
         }
@@ -189,6 +191,7 @@ namespace oojjrs.oplat.anonymous
 
                 MyNetInterface.CatchInterface.FailureEnum? failure = null;
                 MyNetRoomInterface room = null;
+                AnonymousServerRoom.RoomData roomData = null;
                 try
                 {
                     await Net.SendAsync(AnonymousNet.OperationEnum.JoinRoom, new AnonymousServerJoinRoom.RequestArgument()
@@ -220,7 +223,8 @@ namespace oojjrs.oplat.anonymous
                             break;
                         default:
                             response.EnsureSuccess();
-                            room = (await response.GetContentAsync<AnonymousServerRoom.RoomData>()).ToNetRoom();
+                            roomData = await response.GetContentAsync<AnonymousServerRoom.RoomData>();
+                            room = roomData.ToNetRoom();
                             break;
                     }
                 }
@@ -238,7 +242,7 @@ namespace oojjrs.oplat.anonymous
                     return;
                 }
 
-                Net.SetCurrentRoom(room);
+                Net.SetCurrentRoom(roomData);
                 result.OnOk(room);
             }
         }

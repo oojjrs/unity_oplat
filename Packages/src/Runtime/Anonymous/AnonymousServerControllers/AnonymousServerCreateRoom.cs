@@ -42,6 +42,7 @@ namespace oojjrs.oplat.anonymous.controllers
                 {
                     new AnonymousServerRoom.PlayerData()
                     {
+                        AdmissionId = roomState.IssueAdmissionId(),
                         Fields = requestArgument.PlayerFields ?? Array.Empty<AnonymousServerRoom.FieldData>(),
                         Id = session.Account,
                         IsHost = true,

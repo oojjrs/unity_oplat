@@ -22,10 +22,12 @@ namespace oojjrs.oplat.anonymous
                 OperationResult = 2,
                 PlayerUpdated = 6,
                 RoomExited = 7,
+                RoomResponse = 10,
                 RoomUpdated = 5,
             }
 
             internal byte[] Content { get; }
+            public bool IsHostResponse => (Type == TypeEnum.HostResponse) || (Type == TypeEnum.RoomResponse);
             internal AnonymousNet.OperationEnum Operation { get; }
             internal AnonymousServerResponse.ResultCodeEnum ResultCode { get; }
             internal TypeEnum Type { get; }
@@ -81,6 +83,11 @@ namespace oojjrs.oplat.anonymous
                 return new Message(TypeEnum.RoomExited, default, default, Encoding.UTF8.GetBytes(roomId));
             }
 
+            public static Message CreateRoomResponse(byte[] content)
+            {
+                return new Message(TypeEnum.RoomResponse, default, default, content);
+            }
+
             internal static Message CreateRoomUpdated(byte[] content)
             {
                 return new Message(TypeEnum.RoomUpdated, default, default, content);
@@ -102,6 +109,7 @@ namespace oojjrs.oplat.anonymous
                     TypeEnum.OperationResult when data.Length >= 3 => new Message(type, (AnonymousNet.OperationEnum)data[1], (AnonymousServerResponse.ResultCodeEnum)data[2], data[3..]),
                     TypeEnum.PlayerUpdated => new Message(type, default, default, data[1..]),
                     TypeEnum.RoomExited => new Message(type, default, default, data[1..]),
+                    TypeEnum.RoomResponse => new Message(type, default, default, data[1..]),
                     TypeEnum.RoomUpdated => new Message(type, default, default, data[1..]),
                     _ => throw new FormatException("Invalid anonymous message."),
                 };
@@ -119,6 +127,7 @@ namespace oojjrs.oplat.anonymous
                     TypeEnum.OperationResult => 3,
                     TypeEnum.PlayerUpdated => 1,
                     TypeEnum.RoomExited => 1,
+                    TypeEnum.RoomResponse => 1,
                     TypeEnum.RoomUpdated => 1,
                     _ => throw new InvalidOperationException("Invalid anonymous message."),
                 };
@@ -145,6 +154,8 @@ namespace oojjrs.oplat.anonymous
             private Exception _exception;
             private bool _isReceiveCompleted;
             private bool _isSendCompleted;
+
+            public bool IsClosed => (_exception != null) || _isReceiveCompleted || _isSendCompleted;
 
             internal MessageQueue(Stream stream, CancellationToken lifetimeCancellationToken)
             {

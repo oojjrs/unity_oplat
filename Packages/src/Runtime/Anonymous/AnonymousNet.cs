@@ -584,12 +584,13 @@ namespace oojjrs.oplat.anonymous
         private readonly AnonymousNetRoomService RoomService;
         private readonly AnonymousServer Server = new();
         private readonly AnonymousAchievementService _achievementService;
+        private readonly Queue<(MyNetResponse Response, bool IncludeLocal, ulong[] RecipientAdmissionIds)> _outgoingResponses = new();
         private readonly AnonymousStatsService _statsService;
 
         private string _account;
+        private Dictionary<string, ulong> _admissionIds = new();
         private uint _appId;
         private string _currentRoomId;
-        private bool _hasRemoteMember;
         private bool _isAuthenticated;
         private bool _isInitialized;
         private string _nickname;
@@ -690,7 +691,9 @@ namespace oojjrs.oplat.anonymous
                 return;
 
             _currentRoomId = null;
-            _hasRemoteMember = false;
+            _admissionIds.Clear();
+            _outgoingResponses.Clear();
+            MemberService.ClearResponses();
             _roomRole = RoomRoleEnum.None;
         }
 
@@ -735,16 +738,36 @@ namespace oojjrs.oplat.anonymous
                     throw new FormatException("Invalid anonymous current room response.");
 
                 var room = roomData.ToNetRoom();
-                SetCurrentRoom(room);
+                SetCurrentRoom(roomData);
                 return room;
+            }
+        }
+
+        private void FlushResponses()
+        {
+            while (_outgoingResponses.Count > 0)
+            {
+                var outgoing = _outgoingResponses.Dequeue();
+                if (outgoing.IncludeLocal)
+                    MemberService.Receive(outgoing.Response);
+
+                if (_useLocal || (outgoing.RecipientAdmissionIds.Length == 0))
+                    continue;
+
+                var packet = new AnonymousServerAddResponse.RoomResponse()
+                {
+                    HostAdmissionId = _admissionIds[_account],
+                    Payload = MyNetSerializer.Serialize(outgoing.Response),
+                    RecipientAdmissionIds = outgoing.RecipientAdmissionIds,
+                    RoomId = _currentRoomId,
+                };
+                Client.SendHostResponse(MyNetSerializer.Serialize(packet));
             }
         }
 
         private void HandleLocalMessages()
         {
-            while (HostService.TryDequeue(out var response))
-                MemberService.Receive(response);
-
+            FlushResponses();
             MemberService.HandleResponses();
 
             while (MemberService.TryDequeue(out var request))
@@ -764,6 +787,34 @@ namespace oojjrs.oplat.anonymous
             RoomResult = roomResult;
             Time = time ?? throw new ArgumentNullException(nameof(time));
             _isInitialized = true;
+        }
+
+        public void QueueResponse(string playerId, MyNetResponse response)
+        {
+            if (response == null)
+                throw new ArgumentNullException(nameof(response));
+
+            if ((_isInitialized == false) || LifetimeCancellationToken.IsCancellationRequested)
+                throw new InvalidOperationException("Anonymous networking is not initialized.");
+
+            if ((_useLocal == false) && (_roomRole != RoomRoleEnum.Host))
+                throw new InvalidOperationException("Only the anonymous host can send a response.");
+
+            var recipients = Array.Empty<ulong>();
+            if (playerId == null)
+            {
+                if (_useLocal == false)
+                    recipients = _admissionIds.Where(pair => pair.Key != _account).Select(pair => pair.Value).ToArray();
+            }
+            else if (playerId != _account)
+            {
+                if (_useLocal || (_admissionIds.TryGetValue(playerId, out var admissionId) == false))
+                    throw new InvalidOperationException("The selected anonymous member is not available in the current room.");
+
+                recipients = new[] { admissionId };
+            }
+
+            _outgoingResponses.Enqueue((response, (playerId == null) || (playerId == _account), recipients));
         }
 
         internal Task<AnonymousServerResponse> ReceiveAsync(OperationEnum operation, CancellationToken cancellationToken)
@@ -818,7 +869,10 @@ namespace oojjrs.oplat.anonymous
                             continue;
 
                         var updatedRoom = roomData.ToNetRoom();
-                        _hasRemoteMember = updatedRoom.PlayerCount > 1;
+                        if ((_admissionIds.TryGetValue(_account, out var admissionId) == false) || (roomData.Players.Any(player => (player.Id == _account) && (player.AdmissionId == admissionId)) == false))
+                            continue;
+
+                        SetCurrentRoom(roomData);
                         if ((_roomRole == RoomRoleEnum.Host) && (disconnectedPlayerId.Length > 0))
                             RoomResult.OnMemberDisconnected(updatedRoom, disconnectedPlayerId);
                         else
@@ -845,23 +899,19 @@ namespace oojjrs.oplat.anonymous
                             continue;
                         }
 
-                        if (roomRole == RoomRoleEnum.Host)
+                        if (_roomRole == RoomRoleEnum.Host)
                         {
-                            // 서버 -> 클라 응답 전송
-                            while (HostService.TryDequeue(out var response))
-                            {
-                                // 나에게는 즉시 수행
-                                MemberService.Receive(response);
-
-                                // 나를 제외한 멤버들에게 동기화
-                                if (_hasRemoteMember)
-                                    Client.SendHostResponse(MyNetSerializer.Serialize(response));
-                            }
+                            FlushResponses();
                         }
                         else
                         {
-                            while (Client.TryReceiveHostResponse(out var content))
-                                MemberService.Receive(await AnonymousServer.DeserializeAsync<MyNetResponse>(content));
+                            while ((_roomRole == RoomRoleEnum.Member) && Client.TryReceiveHostResponse(out var content))
+                            {
+                                var packet = await AnonymousServer.DeserializeAsync<AnonymousServerAddResponse.RoomResponse>(content);
+                                var response = await AnonymousServer.DeserializeAsync<MyNetResponse>(packet.Payload);
+                                if ((packet.RoomId == _currentRoomId) && _admissionIds.TryGetValue(_account, out var admissionId) && packet.RecipientAdmissionIds.Contains(admissionId))
+                                    MemberService.Receive(response);
+                            }
                         }
 
                         MemberService.HandleResponses();
@@ -928,10 +978,14 @@ namespace oojjrs.oplat.anonymous
             }
         }
 
-        internal void SetCurrentRoom(MyNetRoomInterface room)
+        public void SetCurrentRoom(AnonymousServerRoom.RoomData room)
         {
+            var admissionIds = room.Players.ToDictionary(player => player.Id, player => player.AdmissionId);
+            if ((_currentRoomId != room.Id) || (_admissionIds.TryGetValue(_account, out var admissionId) == false) || (admissionId != admissionIds[_account]))
+                ClearCurrentRoom();
+
+            _admissionIds = admissionIds;
             _currentRoomId = room.Id;
-            _hasRemoteMember = room.PlayerCount > 1;
             _roomRole = room.HostId == _account ? RoomRoleEnum.Host : RoomRoleEnum.Member;
         }
 
@@ -939,6 +993,7 @@ namespace oojjrs.oplat.anonymous
         {
             _friendService.StopPolling();
             LifetimeCancellationSource.Cancel();
+            ClearCurrentRoom();
             _isAuthenticated = false;
             Client.Shutdown();
             Server.Shutdown();

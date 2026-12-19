@@ -1,10 +1,11 @@
-﻿namespace oojjrs.oplat.anonymous
+﻿using System;
+
+namespace oojjrs.oplat.anonymous
 {
     internal class AnonymousNetHostService : MyNetHostServiceInterface
     {
         private readonly AnonymousNet Net;
         private readonly HashQueue<MyNetRequest> Requests = new();
-        private readonly HashQueue<MyNetResponse> Responses = new();
 
         internal AnonymousNetHostService(AnonymousNet net)
         {
@@ -22,11 +23,6 @@
             }
         }
 
-        internal bool HasResponses()
-        {
-            return Responses.Count > 0;
-        }
-
         internal void Receive(MyNetRequest request)
         {
             Requests.Enqueue(request);
@@ -34,12 +30,15 @@
 
         void MyNetHostServiceInterface.Send(MyNetResponse response)
         {
-            Responses.Enqueue(response);
+            Net.QueueResponse(null, response);
         }
 
-        internal bool TryDequeue(out MyNetResponse response)
+        void MyNetHostServiceInterface.SendTo(string playerId, MyNetResponse response)
         {
-            return Responses.TryDequeue(out response);
+            if (string.IsNullOrWhiteSpace(playerId))
+                throw new ArgumentException("A valid anonymous player ID is required.", nameof(playerId));
+
+            Net.QueueResponse(playerId, response);
         }
     }
 }

@@ -640,13 +640,13 @@ namespace oojjrs.oplat.anonymous
                     {
                         while (cancellationToken.IsCancellationRequested == false)
                         {
-                            var message = await messages.ReceiveAsync(value => (value.Type == AnonymousTransport.Message.TypeEnum.Operation) || (value.Type == AnonymousTransport.Message.TypeEnum.MemberRequest) || (value.Type == AnonymousTransport.Message.TypeEnum.HostResponse), cancellationToken);
+                            var message = await messages.ReceiveAsync(value => (value.Type == AnonymousTransport.Message.TypeEnum.Operation) || (value.Type == AnonymousTransport.Message.TypeEnum.MemberRequest) || value.IsHostResponse, cancellationToken);
                             if (message == null)
                                 return;
 
-                            if (message.Type == AnonymousTransport.Message.TypeEnum.HostResponse)
+                            if (message.IsHostResponse)
                             {
-                                await AnonymousServerAddResponse.RunAsync(message.Content, RoomState, Sessions, session);
+                                await AnonymousServerAddResponse.RunAsync(message, RoomState, Sessions, session);
                             }
                             else if (message.Type == AnonymousTransport.Message.TypeEnum.MemberRequest)
                             {

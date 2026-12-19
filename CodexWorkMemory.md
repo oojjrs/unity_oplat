@@ -2,8 +2,9 @@
 
 ## 현재 요약과 진행 상태
 
+- 개별 응답 송신(R-20261220-host-send-to). 2026-12-20T02:59:28+09:00 확인. 1~6단계를 1.13.11 7cb4b3a에 합쳤다. 임시 Unity 프로젝트에서 Anonymous 실제 송수신과 Steam 송신 큐 검증을 통과했다. Steam 실계정 P2P는 미검증이다(R-20261220-send-to-test).
 - 멤버 단절(R-20261219-member-disconnect). 2026-12-19T13:24:51+09:00 확인. 1~4단계를 1.13.10 fb1e925에 통합했다(R-20261219-anonymous-amend). Anonymous에서는 멤버 강제 종료 후 방 유지, 호스트 단독 통지 1회와 동일 ID 재입장을 확인했다(R-20261219-anonymous-test). Steam 실계정 단절·재접속은 실행 미검증이다.
-- 현재 패키지 버전은 1.13.10이다. 근거: R-20261219-disconnect-version.
+- 현재 패키지 버전은 1.13.11이다(R-20261220-send-to-version).
 - 입장 실패: 공통 FailureEnum의 IncorrectPassword=8, RoomFull=9, RoomLocked=10을 Anonymous·Steam·UGS 콜백에 전달한다. 기존 enum 0~7과 외부 콜백 시그니처는 유지한다. 근거: R-20261112-join-failure-complete.
 - UGS: Lobby 직접 입장 후 Multiplayer 세션 연결, 재입장·RoomId 우선·취소·Busy 시점·예외 메시지 동작은 사용자가 전체 검토 후 유지하기로 했다. 친구 초대·퇴장·방 갱신·플레이어 갱신은 session.Id로 조회한다. 근거: R-20261112-ugs-session-id-lookup, R-20261113-reviewed-content.
 - 초대: Oplat InviteAsync를 거친 Steam·Anonymous 초대는 호스트/서버가 계정을 확인하여 비밀번호 검사만 생략한다. 시간 만료 없이 입장 성공 시 1회 소모하고 방 종료 시 정리한다. 잠금·정원·일반 입장 비밀번호 검사는 유지하며, Steam UI 직접 발송과 UGS는 적용 대상이 아니다. 근거: R-20261113-invitation-lifetime, R-20261113-invitation-admission-complete.
@@ -15,6 +16,7 @@
 
 ## 결정 색인과 출처
 
+- 개별 응답 송신 범위·대상 접속 식별·구현 검토 순서 → R-20261220-host-send-to → R-20261220-send-to-contract → R-20261220-send-to-version → R-20261220-steam-admission → R-20261220-admission-amend → R-20261220-steam-send-to → R-20261220-steam-send-amend → R-20261220-anonymous-admission → R-20261220-anonymous-admission-amend → R-20261220-anonymous-relay → R-20261220-relay-amend → R-20261220-anonymous-send-to → R-20261220-send-to-amend → R-20261220-send-to-test.
 - 멤버 단절 원인·공통 통지 제안·검토 순서 → R-20261219-member-disconnect → R-20261219-disconnect-callback → R-20261219-disconnect-version → R-20261219-steam-member-removal → R-20261219-disconnect-amend → R-20261219-steam-disconnect → R-20261219-steam-amend → R-20261219-anonymous-disconnect → R-20261219-anonymous-amend → R-20261219-anonymous-test.
 - 실패 분류의 변경 이유: R-20260915-error-report → R-20261112-join-failure → R-20261112-join-failure-implementation → R-20261112-join-failure-complete.
 - UGS 조회 키 수정: R-20261112-ugs-session-id-lookup. 부수 변경 축소 권고와 사용자 유지 결정: R-20261113-scope-review → R-20261113-reviewed-content.
@@ -205,3 +207,93 @@
 - 기록 2026-12-19T13:24:51+09:00. 검증 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28c84-10e6-7d10-aed0-12b1f51e499d 시작 Unix 1797653795, 사용자 항목 01a28c84-3b95-7003-a08d-c092e7fca154, 발언 시각 미확인.
 - 사용자가 Oplat에 테스트 코드를 넣지 않고 임시 Unity 프로젝트에서 검증하도록 지시했다. fb1e925의 Packages/src를 참조한 Unity 6000.6.0f1 Windows 플레이어 3개로 Anonymous 통신을 확인했다. 임시 결과는 $Trash/disconnect-fb1e925-20261219-1318/20261219-132349-454/result.txt에 있다.
 - 2026-12-19T13:24:07+09:00 실행 완료. B 프로세스 강제 종료 후 H만 OnMemberDisconnected로 B를 한 번 받고 A는 명단 갱신을 받았다. 같은 방에서 H와 A가 송수신했고, 같은 ID로 B가 복귀한 뒤 A와 B 모두 H와 송수신했다. 일반 퇴장과 강퇴 때 단절 통지가 추가되지 않았다. H의 정상 퇴장 시 A와 B가 NotFoundRoom을 받았다. Steam 실계정과 지연 통지 강제 주입은 검증하지 않았다.
+
+## R-20261220-host-send-to
+
+- 기록 2026-12-20T02:12:20+09:00. 기록자·소스 대조와 설계 제안 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f47-2456-7511-b4ed-1317c0a8c5cf 시작 Unix 1797700133, 전달 항목 fco_01a28f47-2456-7511-b4ed-13229e8337cc. [원 채팅](codex://threads/01a1ee1e-4ad4-7710-a3c6-40a9212b6722)에서 전달된 사용자 지시다. 원 발언 시각·항목 ID는 미제공이다.
+- 사용자가 R-20261219-member-disconnect의 개별 응답 송신 제외를 철회했다. 현재 방의 호스트가 지정한 한 명에게만 실제 전송하고 그 멤버만 수신 콜백을 받는다. 전체 송신, 수신자별 전체·개별 호출 순서, 1.13.10의 단절 처리와 통지를 유지한다. 퇴장·재접속·방 전환 후 이전 접속용 응답을 전달하지 않는다. Mines 변경·게임 데이터·UGS 구현은 범위 밖이다.
+- 73477a2 관찰. SteamNet.FlushResponses는 대기 응답을 꺼낼 때 승인 명단을 읽는다. 기존 RemovePendingPlayer는 그 뒤의 재시도 큐만 정리한다. AnonymousNet은 호스트에게도 응답을 전달하고 AnonymousServerAddResponse는 역직렬화 후 계정 ID로 현재 세션을 찾아 모든 원격 멤버에게 보낸다. Anonymous의 HashQueue는 동일한 항목을 합친다.
+- 제안. Host.Send(response)를 유지하고 Host.SendTo(string playerId, MyNetResponse response)를 추가한다. 미지원 구현은 명시적으로 거부한다. 잘못된 대상은 전체 송신으로 대체하지 않는다. 전체·개별 응답은 한 큐에서 호출 순서대로 처리한다. 예약할 때 방과 해당 입장을 식별하고 전송·재시도·수신 시점까지 유효한지 대조한다. Anonymous에서는 구버전 서버가 개별 요청을 전체 송신으로 해석할 수 없도록 구분한다.
+- 이전처럼 계획 제시 후 한 단계씩 승인받아 진행한다. 각 단계의 코드 diff는 HEAD 기준으로 단락마다 설명을 먼저 붙인다. 문서·프리팹은 요약만 한다. 사이드 패널을 열지 않으며 커밋·푸시·릴리스·직접 플레이는 별도 지시가 필요하다.
+
+### 구현 검토 순서
+
+1. [x] MyNetHostServiceInterface에 개별 송신 계약과 미지원 시 동작을 추가한다.
+2. [x] Steam에서 같은 방·같은 ID의 재입장을 구분하고 이전 입장의 대기 응답을 정리한다.
+3. [x] Steam의 전체·개별 송신을 같은 순서로 처리하고 대상별 재시도와 호스트 자체 수신을 구분한다.
+4. [x] Anonymous에서 입장별 식별값을 발급해 방 갱신과 재입장에 반영하고 기존 단절 통지를 유지한다.
+5. [x] Anonymous 서버에서 개별 송신을 구별해 호스트·방·입장을 검증한 뒤 지정된 접속 하나에만 중계한다.
+6. [x] Anonymous 호스트와 멤버의 응답 큐를 연결해 호출 순서, 수신 대상, 방 전환 중 대기 응답 폐기를 확인한다.
+
+## R-20261220-send-to-contract
+
+- 기록 2026-12-20T02:16:02+09:00. 기록·구현 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f4c-b6d5-7ea0-ae15-b82b8cf9001d 시작 Unix 1797700499, 사용자 항목 01a28f4c-d94a-7903-86c3-50f8009ae49b. 사용자가 1단계 진행을 승인했다. 개별 발언 시각은 미확인이다.
+- MyNetHostServiceInterface.SendTo(string playerId, MyNetResponse response)의 기본 구현은 NotSupportedException을 던진다. 기존 구현과 Send(response)를 유지하며 개별 응답이 전체 송신으로 흘러가지 않게 한다. 현재 Steam·Anonymous도 기본 구현을 사용한다. 실제 전송은 후속 단계에 남았다.
+
+## R-20261220-send-to-version
+
+- 기록 2026-12-20T02:19:36+09:00. 기록·버전 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f50-3d26-7103-a60a-331461e2e178 시작 Unix 1797700730, 사용자 항목 01a28f50-49d7-7850-899c-96c3088b916d. 개별 발언 시각은 미확인이다.
+- 사용자가 1단계 커밋과 2단계 진행을 지시했다. 기존 MyNetHostServiceInterface에 개별 송신 메서드를 추가하므로 패치 버전을 1.13.10에서 1.13.11로 올렸다.
+
+## R-20261220-steam-admission
+
+- 기록 2026-12-20T02:24:01+09:00. 기록·구현 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f50-3d26-7103-a60a-331461e2e178 시작 Unix 1797700730, 사용자 항목 01a28f50-49d7-7850-899c-96c3088b916d. 사용자 진행 지시와 시각 구분은 R-20261220-send-to-version과 같다.
+- 1단계 b355564 확인. 2단계에서 Steam 호스트가 원격 멤버에게 입장을 승인할 때마다 순번을 부여한다. 응답 예약 당시의 마지막 순번과 같은 잠금으로 관리한다. 최초 전송은 예약 시점까지 입장해 여전히 남은 접속만 대상으로 한다. 퇴장·강퇴·단절·승인 취소 시에는 해당 순번과 재시도 대상을 지우며 방 전환 시에는 대기열도 비운다.
+- 같은 ID가 명단에 남은 채 입장을 다시 요청하면 이전 재시도를 지우고 새 순번으로 승인한다. JoinRoomCoreAsync는 이미 입장한 방을 다시 조회할 때 입장 요청을 보내지 않는다. 호스트가 아직 Steam SDK에 넘기지 않은 응답을 구분하는 변경이며 패킷 형식은 유지했다. [Steam SDK의 동일 채널 송신 순서](https://partner.steamgames.com/doc/api/ISteamNetworkingMessages?l=english#SendMessageToUser)를 확인했다. 실제 재접속은 실행 미검증이다.
+
+## R-20261220-admission-amend
+
+- 기록 2026-12-20T02:28:21+09:00. 기록·버전 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f58-6203-7242-bcb3-2368ada07c9f 시작 Unix 1797701263, 사용자 항목 01a28f58-8197-70d1-a5cc-0aac949be3b2. 개별 발언 시각은 미확인이다.
+- 사용자는 2단계를 b355564에 합치고 3단계를 진행하도록 지시했다. 기존 SteamNet.cs의 응답 대기열 변경은 같은 패치에 포함하므로 1.13.11을 유지한다.
+
+## R-20261220-steam-send-to
+
+- 기록 2026-12-20T02:30:43+09:00. 기록·구현 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f58-6203-7242-bcb3-2368ada07c9f 시작 Unix 1797701263, 사용자 항목 01a28f58-8197-70d1-a5cc-0aac949be3b2. 진행 지시와 시각 구분은 R-20261220-admission-amend와 같다.
+- Steam SendTo는 기존 Send와 같은 대기열을 쓴다. 전체 송신만 내부 대상 ID가 비어 있다. 잘못된 Steam ID는 ArgumentException, 입장하지 않은 원격 멤버나 UseLocal에서의 원격 지정은 InvalidOperationException으로 거부한다. 자기 ID를 지정하면 자기 수신 콜백에만 전달한다.
+- 원격 지정 시 예약 이후 재입장하지 않은 한 명만 기존 재시도 큐에 넣는다. 퇴장한 멤버의 개별 응답은 최초 전송 대기열에서도 제거한다. 기존 [Steam SDK 송신](https://partner.steamgames.com/doc/api/ISteamNetworkingMessages?l=english#SendMessageToUser)의 채널과 신뢰성 옵션을 유지한다. 패킷 형식을 바꾸지 않았고 실계정 실행은 미검증이다.
+
+## R-20261220-steam-send-amend
+
+- 기록 2026-12-20T02:32:30+09:00. 기록·버전 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f5c-338e-7563-93fa-a174120e69bb 시작 Unix 1797701514, 사용자 항목 01a28f5c-4109-7c51-8e8f-a82c390e55bc. 개별 발언 시각은 미확인이다.
+- 사용자는 3단계를 3763ab3에 합치고 4단계를 진행하도록 지시했다. 기존 SteamNet.cs에서 개별 송신을 연결한 같은 패치이므로 1.13.11을 유지한다.
+
+## R-20261220-anonymous-admission
+
+- 기록 2026-12-20T02:36:34+09:00. 기록·구현 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f5c-338e-7563-93fa-a174120e69bb 시작 Unix 1797701514, 사용자 항목 01a28f5c-4109-7c51-8e8f-a82c390e55bc. 사용자 지시와 시각 구분은 R-20261220-steam-send-amend와 같다.
+- 로컬 서버가 호스트 생성과 신규 입장 때만 PlayerData.AdmissionId를 발급한다. 같은 계정이 퇴장 후 재입장하면 새 순번을 받는다. 기존 멤버의 중복 입장 요청이나 필드 갱신에서는 순번을 유지한다. 직렬화 항목이 바뀌므로 기존 anonymous.md의 같은 버전 실행 조건에 따라 서버와 클라이언트를 함께 갱신해야 한다.
+- 생성·입장·현재 방 조회·방 갱신에서 계정별 순번을 저장하고 방을 나갈 때 지운다. 내 순번이 다른 방 갱신은 무시한다. 1.13.10의 호스트 단절 통지와 일반 갱신 구분은 유지한다. 실행 검증과 개별 응답 중계는 아직 하지 않았다.
+
+## R-20261220-anonymous-admission-amend
+
+- 기록 2026-12-20T02:38:15+09:00. 기록·버전 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f61-918c-7331-ab9f-58fe53ff22ac 시작 Unix 1797701865, 사용자 항목 01a28f61-a433-7430-bca1-84c6e015d7f1. 개별 발언 시각은 미확인이다.
+- 사용자는 4단계를 58980e9에 합치고 5단계를 진행하도록 지시했다. 기존 Anonymous 파일의 입장 순번 변경을 같은 패치에 포함해 1.13.11을 유지한다.
+
+## R-20261220-anonymous-relay
+
+- 기록 2026-12-20T02:41:50+09:00. 기록·구현 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f61-918c-7331-ab9f-58fe53ff22ac 시작 Unix 1797701865, 사용자 항목 01a28f61-a433-7430-bca1-84c6e015d7f1. 진행 지시와 시각 구분은 R-20261220-anonymous-admission-amend와 같다.
+- 기존 HostResponse(4)와 수신자를 명시하는 RoomResponse(10)를 한 큐에서 처리한다. 새 패킷은 RoomId, HostAdmissionId, RecipientAdmissionIds, 직렬화된 MyNetResponse인 Payload를 담는다. 개별 송신에는 한 명의 순번만 담고 전체 송신에는 예약 시점 원격 멤버들의 순번을 담는다. 빈 목록은 누구에게도 보내지 않는다.
+- 서버는 방과 호스트 입장을 확인하고 비동기 역직렬화 후 방 존속과 호스트 세션을 다시 대조한다. 지정한 입장 순번이 남아 있고 연결이 열려 있는 멤버에게만 같은 메시지를 보낸다. 기존 단절 정리는 연결 처리 루프에 맡긴다. 6단계에서 Anonymous 클라이언트가 새 패킷을 보내고 수신 시 자신의 현재 입장을 확인해야 한다. 실행 미검증이다.
+
+## R-20261220-relay-amend
+
+- 기록 2026-12-20T02:44:15+09:00. 기록·버전 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f67-0636-7002-863f-4ac0724393c6 시작 Unix 1797702223, 사용자 항목 01a28f67-1664-75a0-aa0a-d6af16dcc540. 개별 발언 시각은 미확인이다.
+- 사용자는 5단계를 83f2fab에 합치고 남은 구현을 한 번에 마치도록 지시했다. 기존 Anonymous 서버와 전송 코드 변경은 같은 패치에 포함해 1.13.11을 유지한다.
+
+## R-20261220-anonymous-send-to
+
+- 기록 2026-12-20T02:49:11+09:00. 기록·구현 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f67-0636-7002-863f-4ac0724393c6 시작 Unix 1797702223, 사용자 항목 01a28f67-1664-75a0-aa0a-d6af16dcc540. 사용자 지시와 시각 구분은 R-20261220-relay-amend와 같다.
+- Anonymous의 Send와 SendTo가 같은 큐에 호출 시점의 원격 입장 순번을 저장한다. 전체 송신과 자기 지정만 호스트에게 전달한다. UseLocal에서는 원격 지정을 거부한다. 같은 응답 인스턴스를 여러 번 보내도 송신과 수신에서 호출 횟수가 유지되도록 두 응답 큐에서 중복 제거를 없앴다.
+- 서버와 클라이언트를 같은 버전으로 실행한다. 두 송신 모두 RoomResponse(10)를 사용하며 지정한 입장만 서버가 중계한다. 멤버는 비동기 역직렬화 후 현재 방과 본인 입장 순번을 대조한다. 방이나 본인 입장이 바뀌거나 종료할 때 대기 응답을 지운다. 다른 멤버가 나가면 서버가 이전 순번을 제외하고 나머지 멤버에게 보낸다. 기존 멤버 단절 통지 경로를 유지했다. 6단계는 리뷰용 미커밋이며 컴파일과 실행은 미검증이다.
+
+## R-20261220-send-to-amend
+
+- 기록 2026-12-20T02:52:04+09:00. 기록·버전 판단 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f6d-7cf9-7221-be4a-11ffb4620481 시작 Unix 1797702647, 사용자 항목 01a28f6d-88e8-7b92-91e2-46f537c1e856. 개별 발언 시각은 미확인이다.
+- 사용자가 6단계를 bef6261에 합친 뒤 R-20261219-anonymous-test처럼 임시 프로젝트에서 실행 검증하도록 지시했다. Anonymous 송수신은 기존 파일의 동작 변경이며 동일 작업의 마지막 단계여서 1.13.11을 유지한다. 테스트 코드는 패키지에 넣지 않는다.
+
+## R-20261220-send-to-test
+
+- 기록 2026-12-20T02:59:28+09:00. 검증 Codex /root, OOJJRS-PC, local. [현재 채팅](codex://threads/01a28bf5-9629-7d02-abce-f2b519903d77) 턴 01a28f6d-7cf9-7221-be4a-11ffb4620481 시작 Unix 1797702647, 사용자 항목 01a28f6d-88e8-7b92-91e2-46f537c1e856. 사용자 지시와 발언 시각 구분은 R-20261220-send-to-amend와 같다.
+- 7cb4b3a의 Packages/src로 Unity 6000.6.0f1 Windows 플레이어를 빌드했다. 테스트 코드와 결과는 $Trash/sendto-7cb4b3a-20261220-0253에만 있다. 아래 실행별 하위 폴더의 result.txt에서 모두 PASS ALL을 확인했다.
+- 20261220-025750-666. Anonymous 호스트와 두 멤버의 전체·개별·자기 지정 송신, 같은 객체 반복, 잘못된 대상 거부를 확인했다. 두 멤버의 처리 전 수신 큐와 실제 콜백 순서가 각각 일치했다. 수신 처리를 보류한 채 동일 연결로 재입장하거나 새 방으로 옮긴 뒤 이전 응답 콜백이 없었다.
+- 20261220-025852-551. 송신 큐의 예약 항목을 임시로 보류하고 B를 강제 종료한 뒤 같은 ID의 새 플레이어가 입장하자 보류 항목을 다시 넣었다. B의 새 연결에는 새 개별·전체 응답만 도착했다. A는 이전 전체·개별 응답도 순서대로 받고 H만 단절 통지를 한 번 받았다. 20261220-025607-113에서 기존 단절, 복귀, 퇴장, 강퇴와 호스트 이탈도 통과했다.
+- 20261220-025820-775. STEAMWORKS_NET을 켜고 가상 입장 정보를 넣은 SteamNet에서 실제 송신 큐와 재시도 대상, 순서, 동일 ID 재입장 시 이전 응답 제외를 확인했다. 실계정 간 Steam P2P 전송과 콜백은 검증하지 않았다.

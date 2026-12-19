@@ -54,7 +54,7 @@ namespace oojjrs.oplat.anonymous
 
         internal void SendHostResponse(byte[] content)
         {
-            SendMessage(AnonymousTransport.Message.CreateHostResponse(content));
+            SendMessage(AnonymousTransport.Message.CreateRoomResponse(content));
         }
 
         internal void SendMemberRequest(byte[] content)
@@ -103,7 +103,7 @@ namespace oojjrs.oplat.anonymous
 
         internal bool TryReceiveHostResponse(out byte[] content)
         {
-            if ((_messages != null) && _messages.TryReceive(message => message.Type == AnonymousTransport.Message.TypeEnum.HostResponse, out var message))
+            if ((_messages != null) && _messages.TryReceive(message => message.Type == AnonymousTransport.Message.TypeEnum.RoomResponse, out var message))
             {
                 content = message.Content;
                 return true;

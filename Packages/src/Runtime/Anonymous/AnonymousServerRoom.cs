@@ -72,6 +72,7 @@ namespace oojjrs.oplat.anonymous
 
         public record PlayerData
         {
+            public ulong AdmissionId { get; set; }
             public FieldData[] Fields { get; set; }
             public string Id { get; set; }
             public bool IsHost { get; set; }
@@ -148,6 +149,13 @@ namespace oojjrs.oplat.anonymous
         {
             internal readonly HashSet<string> RoomCodes = new();
             internal readonly List<RoomSecret> Rooms = new();
+
+            private ulong _lastAdmissionId;
+
+            public ulong IssueAdmissionId()
+            {
+                return ++_lastAdmissionId;
+            }
         }
 
         internal static void NotifyExited(RoomData room, IReadOnlyDictionary<string, AnonymousServerSession> sessions, string excludedPlayerId)

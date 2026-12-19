@@ -202,6 +202,7 @@ namespace oojjrs.oplat.steam
         private const string RichPresenceConnectKey = "connect";
 
         private readonly HashSet<ulong> AcceptedPlayerIds = new();
+        private readonly Dictionary<ulong, ulong> _admissionIds = new();
         private readonly HashSet<ulong> BlockedPlayerIds = new();
         private readonly HashSet<ulong> _failedSendPlayerIds = new();
         private readonly Queue<MyNetRequest> IncomingRequests = new();
@@ -213,7 +214,7 @@ namespace oojjrs.oplat.steam
         private readonly object OutgoingRequestLock = new();
         private readonly Queue<MyNetRequest> OutgoingRequests = new();
         private readonly object OutgoingResponseLock = new();
-        private readonly Queue<MyNetResponse> OutgoingResponses = new();
+        private readonly Queue<(MyNetResponse Response, ulong? PlayerId, ulong LastAdmissionId)> _outgoingResponses = new();
         private readonly SemaphoreSlim OperationGate = new(1, 1);
         private readonly Dictionary<ulong, byte[]> _pendingAdmissions = new();
         private readonly Queue<PendingBroadcast> _pendingBroadcasts = new();
@@ -244,6 +245,7 @@ namespace oojjrs.oplat.steam
         private ulong _joinInfoLobbyId;
         private Guid _joinInfoRequestId;
         private TaskCompletionSource<MyNetRoomServiceInterface.JoinInfo> _joinInfoSource;
+        private ulong _lastAdmissionId;
         private CancellationTokenSource _lifetimeSource;
         private Callback<LobbyChatMsg_t> _lobbyChatMessageCallback;
         private Callback<LobbyChatUpdate_t> _lobbyChatUpdateCallback;
@@ -1453,6 +1455,11 @@ namespace oojjrs.oplat.steam
 
         internal void QueueResponse(MyNetResponse response)
         {
+            QueueResponse(null, response);
+        }
+
+        private void QueueResponse(ulong? playerId, MyNetResponse response)
+        {
             if (response == null)
                 throw new ArgumentNullException(nameof(response));
 
@@ -1461,14 +1468,26 @@ namespace oojjrs.oplat.steam
                 if ((_state == StateEnum.Created) || (_state == StateEnum.Disposed))
                     throw new InvalidOperationException("Steam networking is not initialized.");
 
-                if ((_useLocal == false) && (_state != StateEnum.Host))
+                var useLocal = _useLocal;
+                if ((useLocal == false) && (_state != StateEnum.Host))
                     throw new InvalidOperationException("Only the Steam host can send a response.");
 
-                if (OutgoingResponses.Count >= MessageQueueCountMax)
+                if (playerId.HasValue && (playerId.Value != _localSteamId) && (useLocal || (_admissionIds.ContainsKey(playerId.Value) == false)))
+                    throw new InvalidOperationException("The selected Steam member is not available in the current room.");
+
+                if (_outgoingResponses.Count >= MessageQueueCountMax)
                     throw new InvalidOperationException("The Steam response queue is full. Retry after pending responses have been sent.");
 
-                OutgoingResponses.Enqueue(response);
+                _outgoingResponses.Enqueue((response, playerId, _lastAdmissionId));
             }
+        }
+
+        public void QueueResponseTo(string playerId, MyNetResponse response)
+        {
+            if (TryParsePlayerId(playerId, out var player) == false)
+                throw new ArgumentException("A valid Steam player ID is required.", nameof(playerId));
+
+            QueueResponse(player.m_SteamID, response);
         }
 
         private void EnsureInitialized()
@@ -2168,6 +2187,17 @@ namespace oojjrs.oplat.steam
 
         private void RemovePendingPlayer(ulong playerId)
         {
+            lock (OutgoingResponseLock)
+            {
+                _admissionIds.Remove(playerId);
+                for (var remaining = _outgoingResponses.Count; remaining > 0; --remaining)
+                {
+                    var outgoing = _outgoingResponses.Dequeue();
+                    if (outgoing.PlayerId != playerId)
+                        _outgoingResponses.Enqueue(outgoing);
+                }
+            }
+
             for (var remaining = _pendingBroadcasts.Count; remaining > 0; --remaining)
             {
                 var pending = _pendingBroadcasts.Dequeue();
@@ -2251,7 +2281,10 @@ namespace oojjrs.oplat.steam
                 OutgoingRequests.Clear();
 
             lock (OutgoingResponseLock)
-                OutgoingResponses.Clear();
+            {
+                _admissionIds.Clear();
+                _outgoingResponses.Clear();
+            }
 
             try
             {
@@ -2667,6 +2700,17 @@ namespace oojjrs.oplat.steam
 
                 return stream.ToArray();
             }
+        }
+
+        private bool SendAdmissionAccepted(ulong playerId)
+        {
+            if (SendMessage(playerId, MessageKind.AdmissionAccepted, EncodeMemberSnapshot()) == false)
+                return false;
+
+            lock (OutgoingResponseLock)
+                _admissionIds[playerId] = ++_lastAdmissionId;
+
+            return true;
         }
 
         private void SendAdmissionRejection(ulong playerId, MyNetInterface.CatchInterface.FailureEnum? failure)
@@ -3102,7 +3146,8 @@ namespace oojjrs.oplat.steam
             var player = DecodeAdmissionRequest(senderId, payload, out var suppliedPassword);
             if (AcceptedPlayerIds.Contains(senderId))
             {
-                SendMessage(senderId, MessageKind.AdmissionAccepted, EncodeMemberSnapshot());
+                RemovePendingPlayer(senderId);
+                SendAdmissionAccepted(senderId);
                 return;
             }
 
@@ -3134,7 +3179,7 @@ namespace oojjrs.oplat.steam
                 AcceptedPlayerIds.Add(senderId);
                 LogicalPlayers[senderId] = player;
                 PublishRoster();
-                if (SendMessage(senderId, MessageKind.AdmissionAccepted, EncodeMemberSnapshot()) == false)
+                if (SendAdmissionAccepted(senderId) == false)
                     throw new InvalidOperationException("Steam rejected the room admission response.");
 
                 BroadcastRoster();
@@ -3149,6 +3194,7 @@ namespace oojjrs.oplat.steam
 
                 AcceptedPlayerIds.Remove(senderId);
                 LogicalPlayers.Remove(senderId);
+                RemovePendingPlayer(senderId);
                 SendAdmissionRejection(senderId, null);
                 try
                 {
@@ -3255,18 +3301,33 @@ namespace oojjrs.oplat.steam
                 if ((IncomingResponses.Count >= MessageQueueCountMax) || ((useLocal == false) && (_pendingBroadcasts.Count >= MessageQueueCountMax)))
                     return;
 
-                MyNetResponse response;
+                (MyNetResponse Response, ulong? PlayerId, ulong LastAdmissionId) outgoing;
                 lock (OutgoingResponseLock)
                 {
-                    if (OutgoingResponses.Count == 0)
+                    if (_outgoingResponses.Count == 0)
                         return;
 
-                    response = OutgoingResponses.Dequeue();
+                    outgoing = _outgoingResponses.Dequeue();
                 }
 
-                IncomingResponses.Enqueue(response);
-                if ((useLocal == false) && (AcceptedPlayerIds.Count > 1))
-                    _pendingBroadcasts.Enqueue(new(MessageKind.Response, SerializePayload(response), AcceptedPlayerIds.Where(playerId => playerId != _localSteamId)));
+                if (outgoing.PlayerId.HasValue)
+                {
+                    var playerId = outgoing.PlayerId.Value;
+                    if (playerId == _localSteamId)
+                        IncomingResponses.Enqueue(outgoing.Response);
+                    else if ((useLocal == false) && _admissionIds.TryGetValue(playerId, out var admissionId) && (admissionId <= outgoing.LastAdmissionId))
+                        _pendingBroadcasts.Enqueue(new(MessageKind.Response, SerializePayload(outgoing.Response), new[] { playerId }));
+
+                    continue;
+                }
+
+                IncomingResponses.Enqueue(outgoing.Response);
+                if (useLocal || (_admissionIds.Count == 0))
+                    continue;
+
+                var playerIds = _admissionIds.Where(pair => pair.Value <= outgoing.LastAdmissionId).Select(pair => pair.Key).ToArray();
+                if (playerIds.Length > 0)
+                    _pendingBroadcasts.Enqueue(new(MessageKind.Response, SerializePayload(outgoing.Response), playerIds));
             }
         }
 
@@ -4181,6 +4242,11 @@ namespace oojjrs.oplat.steam
         void MyNetHostServiceInterface.Send(MyNetResponse response)
         {
             Net.QueueResponse(response);
+        }
+
+        void MyNetHostServiceInterface.SendTo(string playerId, MyNetResponse response)
+        {
+            Net.QueueResponseTo(playerId, response);
         }
     }
 
