@@ -36,6 +36,7 @@ namespace oojjrs.oplat.steam
             InvitationCanceled = 18,
             JoinInfoRequest = 19,
             JoinInfoResponse = 20,
+            AdmissionCheckRequest = 21,
         }
 
         private enum StateEnum
@@ -176,7 +177,7 @@ namespace oojjrs.oplat.steam
         private const int MetadataValueByteCountMax = Constants.k_cubChatMetadataMax - 1;
         private const int MinimumPollingDelaySeconds = 1;
         private const int PlayerCountMax = 250;
-        private const int ProtocolVersion = 6;
+        private const int ProtocolVersion = 7;
         private const int RosterChunkCharacterCount = 7000;
         private const int RosterChunkCountMax = 16;
         private const uint ChatMagic = 0x4f504c48;
@@ -209,7 +210,8 @@ namespace oojjrs.oplat.steam
         private readonly Queue<MyNetResponse> IncomingResponses = new();
         private readonly HashSet<ulong> _invitedPlayerIds = new();
         private readonly Dictionary<ulong, float> _joinInfoPeers = new();
-        private readonly Dictionary<Guid, (ulong PlayerId, ulong LobbyId, string Epoch, float ExpiresAt)> _joinInfoRequests = new();
+        private readonly Dictionary<Guid, (ulong PlayerId, ulong LobbyId, string Epoch, MessageKind Kind, float ExpiresAt)> _joinInfoRequests = new();
+        private readonly HashSet<ulong> _kickedPlayerIds = new();
         private readonly Dictionary<ulong, RosterPlayerData> LogicalPlayers = new();
         private readonly object OutgoingRequestLock = new();
         private readonly Queue<MyNetRequest> OutgoingRequests = new();
@@ -1125,7 +1127,7 @@ namespace oojjrs.oplat.steam
                 var isBusy = false;
                 try
                 {
-                    info = await GetRoomJoinInfoCoreAsync(config.RoomId, cancellationToken);
+                    info = await GetRoomJoinInfoCoreAsync(ParseLobby(config.RoomId, null), MessageKind.JoinInfoRequest, cancellationToken);
                 }
                 catch (BusyException)
                 {
@@ -1156,9 +1158,8 @@ namespace oojjrs.oplat.steam
             }
         }
 
-        private async Task<MyNetRoomServiceInterface.JoinInfo> GetRoomJoinInfoCoreAsync(string roomId, CancellationToken cancellationToken)
+        private async Task<MyNetRoomServiceInterface.JoinInfo> GetRoomJoinInfoCoreAsync(CSteamID lobby, MessageKind requestKind, CancellationToken cancellationToken)
         {
-            var lobby = ParseLobby(roomId, null);
             if ((lobby == _currentLobby) && AcceptedPlayerIds.Contains(_localSteamId))
                 return new(lobby.m_SteamID.ToString(), _title, false);
 
@@ -1185,7 +1186,7 @@ namespace oojjrs.oplat.steam
                     _joinInfoRequestId = Guid.NewGuid();
                     _joinInfoSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     _joinInfoPeers[_joinInfoHostId] = Time.realtimeSinceStartup + AdmissionTimeoutMilliseconds / 1000f;
-                    if (SendJoinInfoMessage(_joinInfoHostId, MessageKind.JoinInfoRequest, _joinInfoLobbyId, _joinInfoEpoch, _joinInfoRequestId.ToByteArray()) == false)
+                    if (SendJoinInfoMessage(_joinInfoHostId, requestKind, _joinInfoLobbyId, _joinInfoEpoch, _joinInfoRequestId.ToByteArray()) == false)
                         throw new FailureException(MyNetInterface.CatchInterface.FailureEnum.Disconnected);
 
                     using (timeoutSource.Token.Register(() => _joinInfoSource.TrySetCanceled()))
@@ -1643,10 +1644,11 @@ namespace oojjrs.oplat.steam
             _state = StateEnum.Joining;
             try
             {
-                if (await RequestLobbyDataAsync(lobby, cancellationToken) == false)
-                    throw new FailureException(MyNetInterface.CatchInterface.FailureEnum.NotFoundRoom);
+                await GetRoomJoinInfoCoreAsync(lobby, MessageKind.AdmissionCheckRequest, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (ReadBooleanLobbyData(lobby, MetadataIsLocked))
+                    throw new FailureException(MyNetInterface.CatchInterface.FailureEnum.RoomLocked);
 
-                ValidateLobbyForJoin(lobby);
                 var outcome = await WaitForCallAsync<LobbyEnter_t>(SteamMatchmaking.JoinLobby(lobby), _lifetimeSource.Token);
                 if (outcome.IOFailure)
                     throw new InvalidOperationException("Steam failed while joining the lobby.");
@@ -1715,7 +1717,7 @@ namespace oojjrs.oplat.steam
                 }
 
                 AcceptedPlayerIds.Remove(targetId);
-                BlockedPlayerIds.Add(targetId);
+                _kickedPlayerIds.Add(targetId);
                 LogicalPlayers.Remove(targetId);
                 RemovePendingPlayer(targetId);
                 PublishRoster();
@@ -1871,24 +1873,6 @@ namespace oojjrs.oplat.steam
                 throw new FailureException(MyNetInterface.CatchInterface.FailureEnum.NotFoundRoom);
 
             return lobby;
-        }
-
-        private void ValidateLobbyForJoin(CSteamID lobby)
-        {
-            if (SteamMatchmaking.GetLobbyData(lobby, MetadataSchema) != ProtocolVersion.ToString())
-                throw new FailureException(MyNetInterface.CatchInterface.FailureEnum.NotFoundRoom);
-
-            if (ReadBooleanLobbyData(lobby, MetadataClosed))
-                throw new FailureException(MyNetInterface.CatchInterface.FailureEnum.NotFoundRoom);
-
-            if (ReadBooleanLobbyData(lobby, MetadataIsLocked))
-                throw new FailureException(MyNetInterface.CatchInterface.FailureEnum.RoomLocked);
-
-            var hostText = SteamMatchmaking.GetLobbyData(lobby, MetadataHost);
-            var epoch = SteamMatchmaking.GetLobbyData(lobby, MetadataEpoch);
-            if ((ulong.TryParse(hostText, out _) == false) || string.IsNullOrWhiteSpace(epoch))
-                throw new FailureException(MyNetInterface.CatchInterface.FailureEnum.NotFoundRoom);
-
         }
 
         private void LoadJoinedLobbyData()
@@ -2243,6 +2227,7 @@ namespace oojjrs.oplat.steam
             var lobby = _currentLobby;
             var peers = new HashSet<ulong>(AcceptedPlayerIds);
             peers.UnionWith(BlockedPlayerIds);
+            peers.UnionWith(_kickedPlayerIds);
             if (_originalHostId != 0)
                 peers.Add(_originalHostId);
 
@@ -2253,6 +2238,7 @@ namespace oojjrs.oplat.steam
             _pendingAdmissions.Clear();
             _pendingInvitations.Clear();
             _invitedPlayerIds.Clear();
+            _kickedPlayerIds.Clear();
             _playerUpdateSource?.TrySetResult(PlayerUpdateOutcomeEnum.Unknown);
             _playerUpdateSource = null;
             _pendingPlayerUpdateId = 0;
@@ -2851,7 +2837,7 @@ namespace oojjrs.oplat.steam
             if ((TryParsePlayerId(senderId.ToString(), out _) == false) || (TryReadMessage(data, out var kind, out var lobbyId, out var epoch, out var payload) == false))
                 return;
 
-            if (kind == MessageKind.JoinInfoRequest)
+            if ((kind == MessageKind.JoinInfoRequest) || (kind == MessageKind.AdmissionCheckRequest))
             {
                 if ((payload.Length != 16) || (senderId == _localSteamId) || (_joinInfoRequests.Count >= MessageQueueCountMax) || ((_joinInfoPeers.ContainsKey(senderId) == false) && (_joinInfoPeers.Count >= MessageQueueCountMax)))
                     return;
@@ -2861,7 +2847,7 @@ namespace oojjrs.oplat.steam
                     return;
 
                 var expiresAt = Time.realtimeSinceStartup + AdmissionTimeoutMilliseconds / 1000f;
-                _joinInfoRequests[requestId] = (senderId, lobbyId, epoch, expiresAt);
+                _joinInfoRequests[requestId] = (senderId, lobbyId, epoch, kind, expiresAt);
                 _joinInfoPeers[senderId] = expiresAt;
             }
             else if ((kind == MessageKind.JoinInfoResponse) && (_joinInfoSource != null) && (senderId == _joinInfoHostId) && (lobbyId == _joinInfoLobbyId) && (epoch == _joinInfoEpoch))
@@ -2918,9 +2904,13 @@ namespace oojjrs.oplat.steam
                 MyNetInterface.CatchInterface.FailureEnum? failure = null;
                 if ((_state != StateEnum.Host) || (request.LobbyId != _currentLobby.m_SteamID) || (request.Epoch != _epoch) || (SteamMatchmaking.GetLobbyOwner(_currentLobby).m_SteamID != _localSteamId))
                     failure = MyNetInterface.CatchInterface.FailureEnum.NotFoundRoom;
+                else if (_kickedPlayerIds.Contains(request.PlayerId))
+                    failure = MyNetInterface.CatchInterface.FailureEnum.KickedFromRoom;
                 else if (BlockedPlayerIds.Contains(request.PlayerId))
                     failure = MyNetInterface.CatchInterface.FailureEnum.NotPermitted;
-                else if (_pendingInvitations.Values.Any(value => value.PlayerId == request.PlayerId))
+
+                var isPasswordRequired = (failure.HasValue == false) && (request.Kind == MessageKind.JoinInfoRequest) && (string.IsNullOrEmpty(_password) == false) && (_invitedPlayerIds.Contains(request.PlayerId) == false) && (AcceptedPlayerIds.Contains(request.PlayerId) == false);
+                if (isPasswordRequired && _pendingInvitations.Values.Any(value => value.PlayerId == request.PlayerId))
                     continue;
 
                 using (var stream = new MemoryStream())
@@ -2929,7 +2919,7 @@ namespace oojjrs.oplat.steam
                     {
                         writer.Write(pair.Key.ToByteArray());
                         writer.Write(failure.HasValue ? (byte)failure.Value : byte.MaxValue);
-                        writer.Write((failure.HasValue == false) && (string.IsNullOrEmpty(_password) == false) && (_invitedPlayerIds.Contains(request.PlayerId) == false) && (AcceptedPlayerIds.Contains(request.PlayerId) == false));
+                        writer.Write(isPasswordRequired);
                         writer.Write(failure.HasValue ? string.Empty : _title);
                     }
 
@@ -3127,6 +3117,7 @@ namespace oojjrs.oplat.steam
             switch (failure)
             {
                 case MyNetInterface.CatchInterface.FailureEnum.IncorrectPassword:
+                case MyNetInterface.CatchInterface.FailureEnum.KickedFromRoom:
                 case MyNetInterface.CatchInterface.FailureEnum.NotPermitted:
                 case MyNetInterface.CatchInterface.FailureEnum.RoomFull:
                 case MyNetInterface.CatchInterface.FailureEnum.RoomLocked:
@@ -3142,6 +3133,12 @@ namespace oojjrs.oplat.steam
         {
             if ((senderId == _localSteamId) || BlockedPlayerIds.Contains(senderId) || (IsRawLobbyMember(senderId) == false))
                 return;
+
+            if (_kickedPlayerIds.Contains(senderId))
+            {
+                SendAdmissionRejection(senderId, MyNetInterface.CatchInterface.FailureEnum.KickedFromRoom);
+                return;
+            }
 
             var player = DecodeAdmissionRequest(senderId, payload, out var suppliedPassword);
             if (AcceptedPlayerIds.Contains(senderId))
@@ -3492,7 +3489,7 @@ namespace oojjrs.oplat.steam
                         return false;
 
                     kind = (MessageKind)reader.ReadByte();
-                    if ((kind < MessageKind.AdmissionRequest) || (kind > MessageKind.JoinInfoResponse))
+                    if ((kind < MessageKind.AdmissionRequest) || (kind > MessageKind.AdmissionCheckRequest))
                         return false;
 
                     lobbyId = reader.ReadUInt64();

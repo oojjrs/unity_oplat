@@ -17,6 +17,7 @@
                 IncorrectPassword,
                 RoomFull,
                 RoomLocked,
+                KickedFromRoom,
             }
 
             void OnBusy();

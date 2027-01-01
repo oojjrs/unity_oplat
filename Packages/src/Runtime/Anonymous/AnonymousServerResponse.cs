@@ -18,6 +18,7 @@ namespace oojjrs.oplat.anonymous
             IncorrectPassword = 8,
             RoomFull = 9,
             RoomLocked = 10,
+            KickedFromRoom = 11,
         }
 
         internal AnonymousServerResponse(ResultCodeEnum resultCode, byte[] content)

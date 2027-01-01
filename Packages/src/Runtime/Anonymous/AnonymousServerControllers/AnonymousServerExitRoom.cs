@@ -23,7 +23,8 @@ namespace oojjrs.oplat.anonymous.controllers
             if (roomIndex < 0)
                 return AnonymousServerResponse.Create(AnonymousServerResponse.ResultCodeEnum.NotFound);
 
-            var room = roomState.Rooms[roomIndex].Room;
+            var secret = roomState.Rooms[roomIndex];
+            var room = secret.Room;
             if ((session.Account != requestArgument.PlayerId) && (session.Account != room.HostId))
                 return AnonymousServerResponse.Create(AnonymousServerResponse.ResultCodeEnum.Forbidden);
 
@@ -43,8 +44,12 @@ namespace oojjrs.oplat.anonymous.controllers
                 room.Players = players.Where(player => player.Id != requestArgument.PlayerId).ToArray();
                 if (room.Players.Length != players.Length)
                 {
-                    if ((requestArgument.PlayerId != session.Account) && sessions.TryGetValue(requestArgument.PlayerId, out var exitedSession))
-                        exitedSession.Messages.Send(AnonymousTransport.Message.CreateRoomExited(room.Id));
+                    if (requestArgument.PlayerId != session.Account)
+                    {
+                        secret.KickedPlayerIds.Add(requestArgument.PlayerId);
+                        if (sessions.TryGetValue(requestArgument.PlayerId, out var exitedSession))
+                            exitedSession.Messages.Send(AnonymousTransport.Message.CreateRoomExited(room.Id));
+                    }
 
                     await AnonymousServerRoom.NotifyUpdatedAsync(room, sessions, requestArgument.PlayerId);
                 }

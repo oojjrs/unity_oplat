@@ -561,6 +561,9 @@ namespace oojjrs.oplat.anonymous
             if (secret == null)
                 return AnonymousServerResponse.Create(AnonymousServerResponse.ResultCodeEnum.NotFound);
 
+            if (secret.KickedPlayerIds.Contains(session.Account))
+                return AnonymousServerResponse.Create(AnonymousServerResponse.ResultCodeEnum.KickedFromRoom);
+
             return await AnonymousServerResponse.CreateAsync(AnonymousServerResponse.ResultCodeEnum.Success, new RoomJoinInfoResponseArgument()
             {
                 IsPasswordRequired = (string.IsNullOrEmpty(secret.Password) == false) && (secret.InvitedPlayerIds.Contains(session.Account) == false) && ((secret.Room.Players ?? Array.Empty<AnonymousServerRoom.PlayerData>()).Any(player => player.Id == session.Account) == false),

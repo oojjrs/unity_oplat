@@ -146,6 +146,10 @@ namespace oojjrs.oplat.anonymous
                         {
                             failure = MyNetInterface.CatchInterface.FailureEnum.NotFoundRoom;
                         }
+                        else if (response.ResultCode == AnonymousServerResponse.ResultCodeEnum.KickedFromRoom)
+                        {
+                            failure = MyNetInterface.CatchInterface.FailureEnum.KickedFromRoom;
+                        }
                         else
                         {
                             response.EnsureSuccess();
@@ -207,6 +211,9 @@ namespace oojjrs.oplat.anonymous
                     {
                         case AnonymousServerResponse.ResultCodeEnum.IncorrectPassword:
                             failure = MyNetInterface.CatchInterface.FailureEnum.IncorrectPassword;
+                            break;
+                        case AnonymousServerResponse.ResultCodeEnum.KickedFromRoom:
+                            failure = MyNetInterface.CatchInterface.FailureEnum.KickedFromRoom;
                             break;
                         case AnonymousServerResponse.ResultCodeEnum.RoomFull:
                             failure = MyNetInterface.CatchInterface.FailureEnum.RoomFull;

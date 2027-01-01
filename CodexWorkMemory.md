@@ -2,19 +2,23 @@
 
 ## 현재 요약과 진행 상태
 
+- 방별 강퇴 제한(R-01a2cedc, R-01a2cedc-check, R-01a2cedc-result). 2027-01-01T01:55:22Z 로컬 구현·독립 정적 재검토 통과. Steam 7·Anonymous에서 KickedFromRoom(11)을 반환한다. 실행 미검증. 1.13.11의 Steam 6과는 호환되지 않는다.
+
 - 개별 응답 송신(R-20261220-host-send-to). 2026-12-20T02:59:28+09:00 확인. 1~6단계를 1.13.11 7cb4b3a에 합쳤다. 임시 Unity 프로젝트에서 Anonymous 실제 송수신과 Steam 송신 큐 검증을 통과했다. Steam 실계정 P2P는 미검증이다(R-20261220-send-to-test).
 - 멤버 단절(R-20261219-member-disconnect). 2026-12-19T13:24:51+09:00 확인. 1~4단계를 1.13.10 fb1e925에 통합했다(R-20261219-anonymous-amend). Anonymous에서는 멤버 강제 종료 후 방 유지, 호스트 단독 통지 1회와 동일 ID 재입장을 확인했다(R-20261219-anonymous-test). Steam 실계정 단절·재접속은 실행 미검증이다.
-- 현재 패키지 버전은 1.13.11이다(R-20261220-send-to-version).
+- 현재 패키지 버전은 1.13.12다(R-01a2cefd-version, 2027-01-01T02:06:35Z 확인).
 - 입장 실패: 공통 FailureEnum의 IncorrectPassword=8, RoomFull=9, RoomLocked=10을 Anonymous·Steam·UGS 콜백에 전달한다. 기존 enum 0~7과 외부 콜백 시그니처는 유지한다. 근거: R-20261112-join-failure-complete.
 - UGS: Lobby 직접 입장 후 Multiplayer 세션 연결, 재입장·RoomId 우선·취소·Busy 시점·예외 메시지 동작은 사용자가 전체 검토 후 유지하기로 했다. 친구 초대·퇴장·방 갱신·플레이어 갱신은 session.Id로 조회한다. 근거: R-20261112-ugs-session-id-lookup, R-20261113-reviewed-content.
 - 초대: Oplat InviteAsync를 거친 Steam·Anonymous 초대는 호스트/서버가 계정을 확인하여 비밀번호 검사만 생략한다. 시간 만료 없이 입장 성공 시 1회 소모하고 방 종료 시 정리한다. 잠금·정원·일반 입장 비밀번호 검사는 유지하며, Steam UI 직접 발송과 UGS는 적용 대상이 아니다. 근거: R-20261113-invitation-lifetime, R-20261113-invitation-admission-complete.
-- 호환성: 새 입장 전 조회 메시지에 따라 Steam protocol은 6이며 5와 상호 입장하지 않는다. InviteAsync·JoinAsync·SwitchAsync·PrepareAsync 시그니처는 유지하고 Room 서비스 조회 API를 추가한다. 근거: R-20261113-invitation-protocol, R-20261113-switch-preparation-implementation.
+- 호환성: 입장 전 조회 도입 당시 Steam protocol 6은 5와 상호 입장하지 않았다. 현재 7의 근거는 R-01a2cedc-check에 있다. InviteAsync·JoinAsync·SwitchAsync·PrepareAsync 시그니처는 유지하고 Room 서비스 조회 API를 추가한다. 근거: R-20261113-invitation-protocol, R-20261113-switch-preparation-implementation.
 - 확인 한계: 기존 기록은 코드 정적 대조·형식·공백 검사 통과를 보고한다. 컴파일·실계정 네트워크·Play Mode 결과는 없으며 이번 메모리 정리로 실행 검증 상태가 바뀌지 않는다.
 - 과거 전체 대화 복원은 완료되지 않았다. 미확인 출처를 조사 완료나 확정 결정으로 간주하지 않으며, 이후 요청과 관련된 주제만 원 출처에서 확인한다. 기존의 전수 조사 재개 상태는 R-20261113-memory-cleanup에서 대체했다.
 
 - 입장 준비: Room.GetJoinInfoAsync가 현재 방을 유지한 채 RoomId·Title·계정별 IsPasswordRequired를 반환한다. Steam·Anonymous는 호스트/서버 초대 권한을 조회만 하며, PrepareAsync의 null 반환은 정상 취소로 처리한다. 소스 구현 완료·실행 미검증. 근거: R-20261113-switch-preparation-complete. 확인: 2026-11-13T19:12:40+09:00.
 
 ## 결정 색인과 출처
+
+- Mines 080 강퇴 이력과 거절 사유 → R-01a2cedc → R-01a2cedc-api → R-01a2cedc-review → R-01a2cedc-check → R-01a2cedc-result → R-01a2cefd-version.
 
 - 개별 응답 송신 범위·대상 접속 식별·구현 검토 순서 → R-20261220-host-send-to → R-20261220-send-to-contract → R-20261220-send-to-version → R-20261220-steam-admission → R-20261220-admission-amend → R-20261220-steam-send-to → R-20261220-steam-send-amend → R-20261220-anonymous-admission → R-20261220-anonymous-admission-amend → R-20261220-anonymous-relay → R-20261220-relay-amend → R-20261220-anonymous-send-to → R-20261220-send-to-amend → R-20261220-send-to-test.
 - 멤버 단절 원인·공통 통지 제안·검토 순서 → R-20261219-member-disconnect → R-20261219-disconnect-callback → R-20261219-disconnect-version → R-20261219-steam-member-removal → R-20261219-disconnect-amend → R-20261219-steam-disconnect → R-20261219-steam-amend → R-20261219-anonymous-disconnect → R-20261219-anonymous-amend → R-20261219-anonymous-test.
@@ -297,3 +301,34 @@
 - 20261220-025750-666. Anonymous 호스트와 두 멤버의 전체·개별·자기 지정 송신, 같은 객체 반복, 잘못된 대상 거부를 확인했다. 두 멤버의 처리 전 수신 큐와 실제 콜백 순서가 각각 일치했다. 수신 처리를 보류한 채 동일 연결로 재입장하거나 새 방으로 옮긴 뒤 이전 응답 콜백이 없었다.
 - 20261220-025852-551. 송신 큐의 예약 항목을 임시로 보류하고 B를 강제 종료한 뒤 같은 ID의 새 플레이어가 입장하자 보류 항목을 다시 넣었다. B의 새 연결에는 새 개별·전체 응답만 도착했다. A는 이전 전체·개별 응답도 순서대로 받고 H만 단절 통지를 한 번 받았다. 20261220-025607-113에서 기존 단절, 복귀, 퇴장, 강퇴와 호스트 이탈도 통과했다.
 - 20261220-025820-775. STEAMWORKS_NET을 켜고 가상 입장 정보를 넣은 SteamNet에서 실제 송신 큐와 재시도 대상, 순서, 동일 ID 재입장 시 이전 응답 제외를 확인했다. 실계정 간 Steam P2P 전송과 콜백은 검증하지 않았다.
+
+## R-01a2cedc
+
+- 2027-01-01T01:42:21Z Codex /root (windows-workspace) 기록·판단. [Mines 사용자 요청](codex://threads/01a2c9f6-c028-75c3-919f-0ca8e169ee2c#01a2ceda-f4ab-7ff2-9d3b-fea8f1910af9)을 [위임받은 스레드](codex://threads/01a2cedc-1c13-7d40-b077-08a7ccc0794f)의 턴 01a2cedc-42fb-7220-84a1-3eeec9ced20a는 2027-01-01T01:27:51Z 시작. 개별 발언 시각 미상.
+- 080편의 강퇴 제한은 방장에 의해 명단에서 제거된 계정에만 적용한다. Steam 호스트의 방 세션과 Anonymous의 RoomSecret에 보관해 일반 단절·퇴장·비밀번호 오답과 분리한다. 강퇴 직후의 기존 NotFoundRoom 통지는 유지한다.
+- Steam 6은 미지의 거절 코드를 사전 조회에서 무시하고 승인 응답에서 예외로 처리한다. 구 호스트의 재입장 허용도 막기 위해 7로 분리한다. Anonymous는 기존대로 모든 인스턴스의 버전을 맞춘다.
+
+## R-01a2cedc-api
+
+- 2027-01-01T01:47:05Z Codex /root (windows-workspace) 기록·판단. 출처와 발언 시각은 R-01a2cedc와 같다. [Steam 로비](https://partner.steamgames.com/doc/api/ISteamMatchmaking?l=english#LobbyChatUpdate_t)의 퇴장과 [P2P 연결](https://partner.steamgames.com/doc/api/ISteamNetworkingMessages?l=english#AcceptSessionWithUser) 수명은 강퇴 기록과 분리한다. 직접 입장도 로비 참가 전에 호스트를 한 번 더 조회하고 최종 승인에서 재검사한다.
+- Mines 연동 시 Hub.Net.Room의 CreateOrJoinResult.OnFailed와 RoomSwitchHandler.OnFailed에서 MyNetInterface.CatchInterface.FailureEnum.KickedFromRoom을 구분해야 한다. GetJoinInfoAsync 실패는 후자로 전달된다. JoinAsync·SwitchAsync 서명과 기존 0~10은 유지한다. AnonymousInstanceId를 바꾸면 다른 계정이다.
+- /root/consumers의 로컬 조사에서 외부 소비자는 Mines만 확인했다. 현행 1.13.11 기준 기존 파일의 동작 변경이므로 차기 패치 후보는 1.13.12다. 별도 승인으로 패키지를 배포한 뒤 Mines 잠금을 새 리비전에 맞추고 Steam 참가자 전원, Anonymous 서버와 클라이언트를 함께 갱신한다.
+
+## R-01a2cedc-review
+
+- 2027-01-01T01:48:51Z Codex /root (windows-workspace) 기록. 출처는 R-01a2cedc와 같다. StyleReview가 file:src를 인식하지 못해 동일 런타임 사본으로 기준을 등록했다. 호출 그래프 한도로 자동 판정 전 중단되어 /root/review가 원본 8개 파일 변경분과 실제 경로를 독립 검토했다. 실행 검증은 하지 않았다.
+- 수정 필요 1건. SteamNet.cs의 JoinRoomCoreAsync(1646)가 입장 전 조회를 기다린다. 다른 멤버가 초대 발송을 확정하거나 취소하지 않으면 UpdateJoinInfoRequests에서 일반 참가도 대기하다 15초 후 OnException으로 실패할 수 있다. 입장용 강퇴 확인을 비밀번호 면제 안내 대기와 분리하고 최종 승인 검사는 유지해야 한다. 지적 후 미수정이다.
+
+## R-01a2cedc-check
+
+- 2027-01-01T01:50:46Z Codex /root (windows-workspace) 기록·판단. R-01a2cedc의 [Mines 스레드](codex://threads/01a2c9f6-c028-75c3-919f-0ca8e169ee2c)에서 같은 턴에 수정과 재검토를 요청했다. 항목 ID와 개별 발언 시각 미상.
+- R-01a2cedc-review 후속. 프로토콜 7 안에서 가입용 AdmissionCheckRequest와 비밀번호 안내용 JoinInfoRequest를 구분한다. 강퇴는 먼저 거절하고, 초대 확정이 비밀번호 필요 여부를 바꿀 때만 안내 응답을 보류한다. 실제 승인은 기존 호스트 검사에 맡긴다.
+
+## R-01a2cedc-result
+
+- 2027-01-01T01:55:22Z Codex /root (windows-workspace) 기록. 출처는 R-01a2cedc-check와 같다. 자동 호출 분석은 STEAMWORKS_NET 조건에서 중단됐다. /root/steam_review가 원본 전체 변경과 수정분을 독립 정적 검토해 통과 판정했다. R-01a2cedc-review 지적은 해소됐다. 빌드와 실제 네트워크는 미검증이다.
+- SteamNet에서 미확정 초대는 강퇴 확인을 지연시키지 않는다. 최종 입장은 비밀번호 불일치 시 초대 권한으로 해결될 여지가 있는 경우만 보류한다. 개별 응답 송신과 단절 통지 경로는 유지했다.
+
+## R-01a2cefd-version
+
+- 2027-01-01T02:06:35Z Codex /root (windows-workspace) 기록. [사용자 버전 지정](codex://threads/01a2cedc-1c13-7d40-b077-08a7ccc0794f#01a2cefd-cbca-7ca1-935d-12c742672c22), 턴 01a2cefd-99b8-71c2-8dd3-0a9f07ac3bd5 시작 2027-01-01T02:04:16Z, 개별 발언 시각 미상. 사용자가 R-01a2cedc-api의 후보 1.13.12를 확정해 Packages/src/package.json에 적용했다. 이전 개별 송신과 단절 테스트는 이번 재입장 차단의 실행 검증에 포함되지 않는다.

@@ -36,6 +36,9 @@ namespace oojjrs.oplat.anonymous.controllers
             if (secret == null)
                 return AnonymousServerResponse.Create(AnonymousServerResponse.ResultCodeEnum.NotFound);
 
+            if (secret.KickedPlayerIds.Contains(session.Account))
+                return AnonymousServerResponse.Create(AnonymousServerResponse.ResultCodeEnum.KickedFromRoom);
+
             var room = secret.Room;
             var players = room.Players ?? Array.Empty<AnonymousServerRoom.PlayerData>();
             if (players.Any(player => player.Id == session.Account) == false)
